@@ -14,6 +14,7 @@ marked accordingly.
 | [ADR-002](ADR-002-repository-separation.md) | Repository separation — semrel core vs. semrel-plugins | Accepted |
 | [ADR-003](ADR-003-apache2-license.md) | Apache License 2.0 as project license | Accepted |
 | [ADR-004](ADR-004-core-rendering-vs-plugin-formatting.md) | Core ReleaseNotes rendering vs. plugin-specific formatting ownership | Accepted |
+| [ADR-005](ADR-005-tag-format.md) | Configurable release tag format | Proposed |
 
 ## Format
 
