@@ -26,7 +26,7 @@ The identifier is useful to show which product version is embedded in a semrel r
 
 SemVer build metadata does not affect version precedence. The existing `tagPrefix` is still useful for controlling the portion before the version, while the requested value belongs specifically in the SemVer build-metadata component.
 
-The requester also notes that `+` is not allowed in Docker image tags. Replacing it with `-` changes how a SemVer version is interpreted and may require custom versioning rules in consumers such as Renovate. Their potential future Helm OCI use case needs further consideration; it is not a requirement for this proposal.
+The requester also notes that `+` is not allowed in Docker image tags. Replacing it with `-` changes how a SemVer version is interpreted and may require custom versioning rules in consumers such as Renovate. A reviewer requested support for workspaces and container publishing as well.
 
 ## Decision
 
@@ -41,7 +41,9 @@ The example uses semrel's existing config template support to inject the product
 
 When `buildMetadata` is absent, semrel will keep the current tag behavior. Existing `tagPrefix` configurations will remain supported; this proposal does not deprecate the option. Because build metadata is already part of SemVer, tag discovery can continue parsing the version after `tagPrefix` and comparing versions according to SemVer precedence. The configured metadata should be validated as a non-empty, valid SemVer build-metadata value.
 
-This proposal is scoped to the top-level, single-project release configuration, matching the reported use case. It does not propose workspace-specific settings.
+We also propose supporting `buildMetadata` in workspace releases and exposing the canonical version, including `+metadata`, to plugins and outputs. A workspace should be able to use inherited configuration and package-specific values; precedence, explicit disabling, and independent versus lockstep behavior need review before implementation.
+
+Container publishers need a valid tag representation separate from the canonical SemVer and Git tag. A reviewer suggested replacing `+` with `-`. The existing [Docker publisher](https://github.com/SemRels/publisher-docker/blob/main/internal/plugin/publisher.go) already replaces `+` with `_`; changing that default would affect existing behavior. The separator and compatibility policy need agreement, as does handling for Helm OCI artifacts, rather than assuming all OCI consumers use the same encoding.
 
 ## Consequences
 
@@ -49,8 +51,9 @@ This proposal is scoped to the top-level, single-project release configuration, 
 - Existing configurations and tag naming remain unchanged unless `buildMetadata` is set.
 - `tagPrefix` continues to control the prefix, including the empty prefix needed for the requester's exact examples.
 - Tags differing only in build metadata have equal SemVer precedence. The implementation must avoid implying that metadata changes release ordering and should define deterministic behavior for ties.
-- The requester currently only needs the metadata in the Git tag. Whether it should also appear in versions exposed to plugins and outputs remains a separate design decision.
-- Docker image tags cannot contain `+`. Automatically replacing it with `-` is not proposed: `-` denotes a SemVer prerelease, not build metadata. Handling container tags and Helm OCI artifacts requires separate design and compatibility review.
+- The requester currently only needs the Git tag; exposing the canonical version to plugins extends the proposal beyond that use case.
+- Docker image tags cannot contain `+`. With `-` substitution, `1.2.3+build` becomes `1.2.3-build`, which a SemVer consumer reads as a prerelease. Substitution can also produce collisions with existing prerelease tags. Container and Helm OCI conventions, versioning tools, and backwards compatibility must be considered separately.
+- Workspace behavior needs to cover inherited and per-package configuration and both independent and lockstep releases.
 - Metadata validation must follow SemVer build-metadata rules.
 
 ## Alternatives Considered
@@ -59,3 +62,4 @@ This proposal is scoped to the top-level, single-project release configuration, 
 - **Extend `tagPrefix` to also append metadata:** Not proposed because prefix and SemVer build metadata are distinct concepts, and existing prefix behavior should remain clear.
 - **Deprecate `tagPrefix`:** Not proposed; preserving it avoids breaking existing configurations and remains useful for tags with prefixes.
 - **Treat build metadata as part of version ordering:** Rejected because SemVer explicitly excludes build metadata from precedence.
+- **Unconditionally replace `+` with `-` in all publishers:** Requires further review: it would change the existing Docker publisher's `_` encoding and may not suit every artifact type.
