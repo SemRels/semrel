@@ -22,9 +22,11 @@ Issue [#390](https://github.com/SemRels/semrel/issues/390) asks for tags that in
 1.2.0+0.85.0
 ```
 
-The identifier is useful to show which product version is embedded in a semrel release. The requester confirmed that CI can read the product version from `Chart.yaml` and expose it as an environment variable. The use case is a single-project repository; workspace support is not required.
+The identifier is useful to show which product version is embedded in a semrel release. The requester confirmed that CI can read the product version from `Chart.yaml` and expose it as an environment variable. Their current use case is a Git tag in a single-project repository; they do not currently need release plugins or workspace support.
 
 SemVer build metadata does not affect version precedence. The existing `tagPrefix` is still useful for controlling the portion before the version, while the requested value belongs specifically in the SemVer build-metadata component.
+
+The requester also notes that `+` is not allowed in Docker image tags. Replacing it with `-` changes how a SemVer version is interpreted and may require custom versioning rules in consumers such as Renovate. Their potential future Helm OCI use case needs further consideration; it is not a requirement for this proposal.
 
 ## Decision
 
@@ -47,7 +49,8 @@ This proposal is scoped to the top-level, single-project release configuration, 
 - Existing configurations and tag naming remain unchanged unless `buildMetadata` is set.
 - `tagPrefix` continues to control the prefix, including the empty prefix needed for the requester's exact examples.
 - Tags differing only in build metadata have equal SemVer precedence. The implementation must avoid implying that metadata changes release ordering and should define deterministic behavior for ties.
-- The proposal still needs a decision on whether the metadata is used only in the Git tag or also included in the release version exposed to plugins and outputs.
+- The requester currently only needs the metadata in the Git tag. Whether it should also appear in versions exposed to plugins and outputs remains a separate design decision.
+- Docker image tags cannot contain `+`. Automatically replacing it with `-` is not proposed: `-` denotes a SemVer prerelease, not build metadata. Handling container tags and Helm OCI artifacts requires separate design and compatibility review.
 - Metadata validation must follow SemVer build-metadata rules.
 
 ## Alternatives Considered
