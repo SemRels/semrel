@@ -71,10 +71,17 @@ semrel --version
 
 ### Static Binary Download (Linux, macOS, Windows)
 
+For example, download the Linux x86-64 binary (replace `0.29.0` with the version from [GitHub Releases](https://github.com/SemRels/semrel/releases/latest)):
+
 ```bash
-curl -sSL https://github.com/SemRels/semrel/releases/latest/download/semrel_linux_amd64.tar.gz | tar -xz semrel
-sudo mv semrel /usr/local/bin/
+version=0.29.0
+archive="semrel_${version}_linux_amd64.tar.gz"
+curl -fL -o "$archive" "https://github.com/SemRels/semrel/releases/download/v${version}/${archive}" &&
+tar -xzf "$archive" ./semrel &&
+sudo install -m 755 semrel /usr/local/bin/semrel
 ```
+
+See the [installation guide](https://www.semrel.io/getting-started/installation/) for Linux ARM64, macOS, and Windows commands.
 
 Update `semrel` and manage pinned plugins at any time:
 
