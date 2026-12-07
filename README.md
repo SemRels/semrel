@@ -207,7 +207,7 @@ Expected outcome:
 
 Install plugins present in the registry with `semrel plugin install @semrel/<name>` or browse the interactive catalog at [registry.semrel.io](https://registry.semrel.io) and [www.semrel.io/plugins/](https://www.semrel.io/plugins/).
 
-The following additional official plugins have released version `0.1.0`: [`publisher-maven`](https://github.com/SemRels/publisher-maven), [`publisher-nuget`](https://github.com/SemRels/publisher-nuget), [`publisher-pubdev`](https://github.com/SemRels/publisher-pubdev), [`publisher-rubygems`](https://github.com/SemRels/publisher-rubygems), [`publisher-hex`](https://github.com/SemRels/publisher-hex), [`publisher-gradle-plugin`](https://github.com/SemRels/publisher-gradle-plugin), [`publisher-vscode`](https://github.com/SemRels/publisher-vscode), [`updater-ruby`](https://github.com/SemRels/updater-ruby), and [`updater-mix`](https://github.com/SemRels/updater-mix). Their public registry deployment is pending.
+The new Ruby and Mix updaters and Maven, NuGet, pub.dev, RubyGems, Hex, Gradle Plugin Portal, and VS Code publishers have released version `0.1.0`; their public registry deployment is pending. Their documentation is being prepared.
 
 | Plugin | Category | Description | Docs & Repository |
 |--------|----------|-------------|-------------------|
@@ -225,7 +225,7 @@ The following additional official plugins have released version `0.1.0`: [`publi
 | `@semrel/generator-changelog-md` | Generator | Keep-a-Changelog Markdown (`CHANGELOG.md`), archiving, AI disclosure & MVP | [Docs](https://www.semrel.io/plugins/generators/generator-changelog-md/) · [Repo](https://github.com/SemRels/generator-changelog-md) |
 | `@semrel/generator-changelog-html` | Generator | Styled HTML changelog with custom templates, AI badge & contributor MVP | [Docs](https://www.semrel.io/plugins/generators/generator-changelog-html/) · [Repo](https://github.com/SemRels/generator-changelog-html) |
 | `@semrel/generator-release-notes` | Generator | Concise forge release notes with custom section mapping | [Docs](https://www.semrel.io/plugins/generators/generator-release-notes/) · [Repo](https://github.com/SemRels/generator-release-notes) |
-| **Updaters (15)** | | *Stamp version strings in manifests before tagging (`pre-tag`)* | |
+| **Updaters (17)** | | *Stamp version strings in manifests before tagging (`pre-tag`)* | |
 | `@semrel/updater-go` | Updater | Update Go version variables & constants in source files | [Docs](https://www.semrel.io/plugins/updaters/updater-go/) · [Repo](https://github.com/SemRels/updater-go) |
 | `@semrel/updater-npm` | Updater | Bump `package.json` & `package-lock.json` versions | [Docs](https://www.semrel.io/plugins/updaters/updater-npm/) · [Repo](https://github.com/SemRels/updater-npm) |
 | `@semrel/updater-cargo` | Updater | Bump Rust `Cargo.toml` manifest version | [Docs](https://www.semrel.io/plugins/updaters/updater-cargo/) · [Repo](https://github.com/SemRels/updater-cargo) |
@@ -241,15 +241,24 @@ The following additional official plugins have released version `0.1.0`: [`publi
 | `@semrel/updater-homebrew` | Updater | Update macOS Homebrew Formula URL & SHA-256 checksum | [Docs](https://www.semrel.io/plugins/updaters/updater-homebrew/) · [Repo](https://github.com/SemRels/updater-homebrew) |
 | `@semrel/updater-terraform` | Updater | Update Terraform module & variable version constraints | [Docs](https://www.semrel.io/plugins/updaters/updater-terraform/) · [Repo](https://github.com/SemRels/updater-terraform) |
 | `@semrel/updater-replace` | Updater | Generic regex & literal text replacement with count assertions | [Docs](https://www.semrel.io/plugins/updaters/updater-replace/) · [Repo](https://github.com/SemRels/updater-replace) |
+| `@semrel/updater-ruby` | Updater | Update a literal Ruby gem version declaration | [Repo](https://github.com/SemRels/updater-ruby) |
+| `@semrel/updater-mix` | Updater | Update a literal Elixir Mix project version | [Repo](https://github.com/SemRels/updater-mix) |
 | **Packagers (1)** | | *Build distributable system packages* | |
 | `@semrel/packager-nfpm` | Packager | Build `.deb`, `.rpm`, and `.apk` Linux packages via nFPM | [Docs](https://www.semrel.io/plugins/packagers/packager-nfpm/) · [Repo](https://github.com/SemRels/packager-nfpm) |
-| **Publishers (6)** | | *Publish packages & containers to registries* | |
+| **Publishers (13)** | | *Publish packages & containers to registries* | |
 | `@semrel/publisher-npm` | Publisher | Publish to npm registry (`npm`/`pnpm`/`yarn` + provenance) | [Docs](https://www.semrel.io/plugins/publishers/publisher-npm/) · [Repo](https://github.com/SemRels/publisher-npm) |
 | `@semrel/publisher-pypi` | Publisher | Build (`sdist`/wheel) & upload Python packages to PyPI / TestPyPI | [Docs](https://www.semrel.io/plugins/publishers/publisher-pypi/) · [Repo](https://github.com/SemRels/publisher-pypi) |
 | `@semrel/publisher-crates` | Publisher | Publish Rust crates to crates.io via `cargo publish` | [Docs](https://www.semrel.io/plugins/publishers/publisher-crates/) · [Repo](https://github.com/SemRels/publisher-crates) |
 | `@semrel/publisher-docker` | Publisher | Push local Docker images and export immutable image digests | [Docs](https://www.semrel.io/plugins/publishers/publisher-docker/) · [Repo](https://github.com/SemRels/publisher-docker) |
 | `@semrel/publisher-oci` | Publisher | Push OCI artifacts & images (GHCR, ECR, ACR, Harbor) via `oras` | [Docs](https://www.semrel.io/plugins/publishers/publisher-oci/) · [Repo](https://github.com/SemRels/publisher-oci) |
 | `@semrel/publisher-generic-http` | Publisher | Upload release artifacts to generic HTTP(S) / Artifactory / Nexus endpoints | [Docs](https://www.semrel.io/plugins/publishers/publisher-generic-http/) · [Repo](https://github.com/SemRels/publisher-generic-http) |
+| `@semrel/publisher-maven` | Publisher | Deploy Maven packages using Maven | [Repo](https://github.com/SemRels/publisher-maven) |
+| `@semrel/publisher-nuget` | Publisher | Publish existing NuGet packages | [Repo](https://github.com/SemRels/publisher-nuget) |
+| `@semrel/publisher-pubdev` | Publisher | Publish Dart and Flutter packages to pub.dev | [Repo](https://github.com/SemRels/publisher-pubdev) |
+| `@semrel/publisher-rubygems` | Publisher | Publish prebuilt Ruby gems | [Repo](https://github.com/SemRels/publisher-rubygems) |
+| `@semrel/publisher-hex` | Publisher | Publish Elixir Mix packages to Hex | [Repo](https://github.com/SemRels/publisher-hex) |
+| `@semrel/publisher-gradle-plugin` | Publisher | Publish plugins to the Gradle Plugin Portal | [Repo](https://github.com/SemRels/publisher-gradle-plugin) |
+| `@semrel/publisher-vscode` | Publisher | Publish VS Code extensions to the Marketplace | [Repo](https://github.com/SemRels/publisher-vscode) |
 | **Providers (5)** | | *Create tags, publish forge releases, upload assets & comment on PRs* | |
 | `@semrel/provider-github` | Provider | GitHub & GHES releases, asset uploads, and PR release comments | [Docs](https://www.semrel.io/plugins/providers/provider-github/) · [Repo](https://github.com/SemRels/provider-github) |
 | `@semrel/provider-gitlab` | Provider | GitLab releases, job-token auth, and Merge Request comments | [Docs](https://www.semrel.io/plugins/providers/provider-gitlab/) · [Repo](https://github.com/SemRels/provider-gitlab) |
