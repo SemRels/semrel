@@ -207,6 +207,8 @@ Expected outcome:
 
 Install any official plugin with `semrel plugin install @semrel/<name>` or browse the interactive catalog at [registry.semrel.io](https://registry.semrel.io) and [www.semrel.io/plugins/](https://www.semrel.io/plugins/).
 
+The following official plugins are in review and **not yet released or installable**: [`publisher-maven`](https://github.com/SemRels/publisher-maven), [`publisher-nuget`](https://github.com/SemRels/publisher-nuget), [`publisher-pubdev`](https://github.com/SemRels/publisher-pubdev), [`publisher-rubygems`](https://github.com/SemRels/publisher-rubygems), [`publisher-hex`](https://github.com/SemRels/publisher-hex), [`publisher-gradle-plugin`](https://github.com/SemRels/publisher-gradle-plugin), [`publisher-vscode`](https://github.com/SemRels/publisher-vscode), [`updater-ruby`](https://github.com/SemRels/updater-ruby), and [`updater-mix`](https://github.com/SemRels/updater-mix).
+
 | Plugin | Category | Description | Docs & Repository |
 |--------|----------|-------------|-------------------|
 | **Conditions (6)** | | *Gate releases on CI environment & branch rules* | |
