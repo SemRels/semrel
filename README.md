@@ -203,11 +203,11 @@ Expected outcome:
 - semrel executes external plugins via `path:` entries
 - a new semantic version tag is created (unless `--dry-run` is used)
 
-## All 46 Official Plugins
+## Official Plugins
 
-Install any official plugin with `semrel plugin install @semrel/<name>` or browse the interactive catalog at [registry.semrel.io](https://registry.semrel.io) and [www.semrel.io/plugins/](https://www.semrel.io/plugins/).
+Install plugins present in the registry with `semrel plugin install @semrel/<name>` or browse the interactive catalog at [registry.semrel.io](https://registry.semrel.io) and [www.semrel.io/plugins/](https://www.semrel.io/plugins/).
 
-The following official plugins are in review and **not yet released or installable**: [`publisher-maven`](https://github.com/SemRels/publisher-maven), [`publisher-nuget`](https://github.com/SemRels/publisher-nuget), [`publisher-pubdev`](https://github.com/SemRels/publisher-pubdev), [`publisher-rubygems`](https://github.com/SemRels/publisher-rubygems), [`publisher-hex`](https://github.com/SemRels/publisher-hex), [`publisher-gradle-plugin`](https://github.com/SemRels/publisher-gradle-plugin), [`publisher-vscode`](https://github.com/SemRels/publisher-vscode), [`updater-ruby`](https://github.com/SemRels/updater-ruby), and [`updater-mix`](https://github.com/SemRels/updater-mix).
+The following additional official plugins have released version `0.1.0`: [`publisher-maven`](https://github.com/SemRels/publisher-maven), [`publisher-nuget`](https://github.com/SemRels/publisher-nuget), [`publisher-pubdev`](https://github.com/SemRels/publisher-pubdev), [`publisher-rubygems`](https://github.com/SemRels/publisher-rubygems), [`publisher-hex`](https://github.com/SemRels/publisher-hex), [`publisher-gradle-plugin`](https://github.com/SemRels/publisher-gradle-plugin), [`publisher-vscode`](https://github.com/SemRels/publisher-vscode), [`updater-ruby`](https://github.com/SemRels/updater-ruby), and [`updater-mix`](https://github.com/SemRels/updater-mix). Their registry synchronization is pending.
 
 | Plugin | Category | Description | Docs & Repository |
 |--------|----------|-------------|-------------------|
