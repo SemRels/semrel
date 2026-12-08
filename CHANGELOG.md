@@ -1,3 +1,11 @@
+## v0.30.1
+
+## What's Changed
+
+### Bug Fixes
+- fix(deps): update go dependencies
+
+**Full Changelog**: v0.30.0...v0.30.1
 ## v0.30.0
 
 ## What's Changed
