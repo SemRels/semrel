@@ -525,6 +525,153 @@ func TestRunReleaseUsesLastTagMatchingTagPrefix(t *testing.T) {
 	}
 }
 
+func TestRunReleaseBuildMetadata(t *testing.T) {
+	withColorsDisabled(t)
+	repoDir := initReleaseRepo(t)
+	commitReleaseFile(t, repoDir, "README.md", "old\n", "feat: initial")
+	runReleaseGit(t, repoDir, "tag", "1.1.0+0.84.0")
+	commitReleaseFile(t, repoDir, "README.md", "new\n", "fix: update")
+	t.Setenv("SEMREL_TEST_PRODUCT_VERSION", "0.84.1")
+	pluginDir := t.TempDir()
+	marker := filepath.Join(pluginDir, "version")
+	pluginPath := filepath.Join(pluginDir, "test-plugin")
+	script := "#!/bin/sh\necho 'plugin_schema_version=1' >&2\n" +
+		"if [ \"$SEMREL_DRY_RUN\" != true ]; then printf '%s\\n%s\\n' \"$SEMREL_VERSION\" \"$SEMREL_TAG_NAME\" > '" + marker + "'; fi\n"
+	if err := os.WriteFile(pluginPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeReleaseConfig(t, repoDir, `schemaVersion: 1
+branches:
+  - name: main
+tagPrefix: ""
+buildMetadata: '{{ env "SEMREL_TEST_PRODUCT_VERSION" }}'
+plugins:
+  - path: `+pluginPath+`
+    phase: pre-tag
+`)
+	withWorkingDir(t, repoDir)
+	run := func(dry bool) ReleaseSummary {
+		t.Helper()
+		stdout, stderr, err := captureReleaseOutput(func() error {
+			return runRelease(context.Background(), dry, ".semrel.yaml", false, false, false, "json", false, "", "", "")
+		})
+		if err != nil {
+			t.Fatalf("runRelease(dry=%v): %v, stderr=%s", dry, err, stderr)
+		}
+		return decodeReleaseSummary(t, stdout[strings.Index(stdout, "{"):])
+	}
+	for _, dry := range []bool{true, false} {
+		summary := run(dry)
+		if summary.CurrentVersion != "1.1.0+0.84.0" || summary.NextVersion != "1.1.1+0.84.1" || summary.Commits != 1 {
+			t.Fatalf("dry=%v: unexpected summary %+v", dry, summary)
+		}
+		env := releaseContextEnv(summary, dry)
+		if !containsReleaseEnv(env, "SEMREL_VERSION=1.1.1+0.84.1") ||
+			!containsReleaseEnv(env, "SEMREL_TAG_NAME=1.1.1+0.84.1") {
+			t.Fatalf("dry=%v: metadata missing from plugin environment", dry)
+		}
+	}
+	if got := runReleaseGit(t, repoDir, "tag", "--list", "1.1.1+0.84.1"); got != "1.1.1+0.84.1" {
+		t.Fatalf("tag = %q", got)
+	}
+	pluginOutput, err := os.ReadFile(marker)
+	if err != nil || string(pluginOutput) != "1.1.1+0.84.1\n1.1.1+0.84.1\n" {
+		t.Fatalf("plugin metadata = %q, err=%v", pluginOutput, err)
+	}
+	commitReleaseFile(t, repoDir, "README.md", "next\n", "feat: next")
+	t.Setenv("SEMREL_TEST_PRODUCT_VERSION", "0.85.0")
+	summary := run(true)
+	if summary.CurrentVersion != "1.1.1+0.84.1" || summary.NextVersion != "1.2.0+0.85.0" {
+		t.Fatalf("subsequent release: %+v", summary)
+	}
+}
+
+func containsReleaseEnv(env []string, want string) bool {
+	for _, value := range env {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRunReleaseBuildMetadataCeilingAndOverride(t *testing.T) {
+	withColorsDisabled(t)
+	repoDir := initReleaseRepo(t)
+	commitReleaseFile(t, repoDir, "README.md", "old\n", "feat: initial")
+	runReleaseGit(t, repoDir, "tag", "v1.0.0")
+	commitReleaseFile(t, repoDir, "README.md", "new\n", "feat: update")
+	writeReleaseConfig(t, repoDir, "schemaVersion: 1\nbranches:\n  - name: main\nbuildMetadata: \"build.7\"\nversion_ceiling: \"1.1.0\"\n")
+	withWorkingDir(t, repoDir)
+	stdout, _, err := captureReleaseOutput(func() error {
+		return runRelease(context.Background(), true, ".semrel.yaml", false, false, false, "json", false, "", "", "")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := decodeReleaseSummary(t, stdout[strings.Index(stdout, "{"):])
+	if summary.NextVersion != "v1.0.1+build.7" || !summary.CeilingApplied {
+		t.Fatalf("unexpected ceiling result: %+v", summary)
+	}
+	_, _, err = captureReleaseOutput(func() error {
+		return runRelease(context.Background(), true, ".semrel.yaml", false, false, false, "json", false, "", "", "2.0.0+other")
+	})
+	if err == nil || !strings.Contains(err.Error(), "--next-version must not include build metadata") {
+		t.Fatalf("expected metadata conflict error, got %v", err)
+	}
+}
+
+func TestRunReleaseBuildMetadataRejectsWorkspace(t *testing.T) {
+	repoDir := initReleaseRepo(t)
+	withWorkingDir(t, repoDir)
+	for _, tt := range []struct {
+		name, root, pkg string
+	}{
+		{"standalone package", "buildMetadata: \"build.7\"\n", ""},
+		{"inherited root", "buildMetadata: \"build.7\"\n", "branches:\n  - name: main\n"},
+		{"package override", "", "buildMetadata: \"build.7\"\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writeReleaseConfig(t, repoDir, "schemaVersion: 1\nbranches:\n  - name: main\n"+tt.root)
+			ctx := withPackage(context.Background(), "pkg", "pkg")
+			configPath := ".semrel.yaml"
+			if tt.pkg != "" {
+				configPath = filepath.Join(t.TempDir(), ".semrel.yaml")
+				if err := os.WriteFile(configPath, []byte(tt.pkg), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				ctx = withInheritedConfig(ctx, inheritedConfig{BaseConfig: ".semrel.yaml"})
+			}
+			_, _, err := captureReleaseOutput(func() error {
+				return runRelease(ctx, true, configPath, false, false, false, "json", false, "", "", "")
+			})
+			if err == nil || !strings.Contains(err.Error(), "not yet supported for workspace") {
+				t.Fatalf("expected workspace error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestRunReleaseBuildMetadataPrerelease(t *testing.T) {
+	withColorsDisabled(t)
+	repoDir := initReleaseRepo(t)
+	commitReleaseFile(t, repoDir, "README.md", "old\n", "feat: initial")
+	runReleaseGit(t, repoDir, "tag", "v1.0.0")
+	commitReleaseFile(t, repoDir, "README.md", "new\n", "feat: update")
+	writeReleaseConfig(t, repoDir, "schemaVersion: 1\nbranches:\n  - name: main\n    prerelease: beta\nbuildMetadata: \"build.7\"\n")
+	withWorkingDir(t, repoDir)
+	stdout, _, err := captureReleaseOutput(func() error {
+		return runRelease(context.Background(), true, ".semrel.yaml", false, false, false, "json", false, "", "", "")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := decodeReleaseSummary(t, stdout[strings.Index(stdout, "{"):])
+	if summary.NextVersion != "v1.1.0-beta.1+build.7" {
+		t.Fatalf("next version = %q", summary.NextVersion)
+	}
+}
+
 func TestWorkspaceReleaseInheritsRootConfigAndTagPrefix(t *testing.T) {
 	withColorsDisabled(t)
 	repoDir := initReleaseRepo(t)

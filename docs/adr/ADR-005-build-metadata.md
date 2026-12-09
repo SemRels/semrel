@@ -43,6 +43,8 @@ When `buildMetadata` is absent, semrel will keep the current tag behavior. Exist
 
 We also propose supporting `buildMetadata` in workspace releases and exposing the canonical version, including `+metadata`, to plugins and outputs. A workspace should be able to use inherited configuration and package-specific values; precedence, explicit disabling, and independent versus lockstep behavior need review before implementation.
 
+The initial draft implementation supports standalone releases only and rejects workspace releases that configure `buildMetadata`. Workspace support remains part of the proposal, pending those decisions.
+
 Container publishers need a valid tag representation separate from the canonical SemVer and Git tag. A reviewer suggested replacing `+` with `-`. The existing [Docker publisher](https://github.com/SemRels/publisher-docker/blob/main/internal/plugin/publisher.go) already replaces `+` with `_`; changing that default would affect existing behavior. Docker's [tag grammar](https://github.com/distribution/reference/blob/main/regexp.go) permits `_` and `-`, but not `+`.
 
 The requester suggested configurable Docker tag templates, similar to GoReleaser, so projects can choose whether to transform or omit metadata. Evaluate this as a separate publisher capability: the existing `SEMREL_PLUGIN_REF` supports a `{version}` placeholder, not a general Go template. Template syntax, available values, validation, defaults, and compatibility remain open for review. Helm OCI handling also needs separate review rather than assuming all OCI consumers use the same encoding.
