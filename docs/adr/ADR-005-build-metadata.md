@@ -43,7 +43,9 @@ When `buildMetadata` is absent, semrel will keep the current tag behavior. Exist
 
 We also propose supporting `buildMetadata` in workspace releases and exposing the canonical version, including `+metadata`, to plugins and outputs. A workspace should be able to use inherited configuration and package-specific values; precedence, explicit disabling, and independent versus lockstep behavior need review before implementation.
 
-Container publishers need a valid tag representation separate from the canonical SemVer and Git tag. A reviewer suggested replacing `+` with `-`. The existing [Docker publisher](https://github.com/SemRels/publisher-docker/blob/main/internal/plugin/publisher.go) already replaces `+` with `_`; changing that default would affect existing behavior. The separator and compatibility policy need agreement, as does handling for Helm OCI artifacts, rather than assuming all OCI consumers use the same encoding.
+Container publishers need a valid tag representation separate from the canonical SemVer and Git tag. A reviewer suggested replacing `+` with `-`. The existing [Docker publisher](https://github.com/SemRels/publisher-docker/blob/main/internal/plugin/publisher.go) already replaces `+` with `_`; changing that default would affect existing behavior. Docker's [tag grammar](https://github.com/distribution/reference/blob/main/regexp.go) permits `_` and `-`, but not `+`.
+
+The requester suggested configurable Docker tag templates, similar to GoReleaser, so projects can choose whether to transform or omit metadata. Evaluate this as a separate publisher capability: the existing `SEMREL_PLUGIN_REF` supports a `{version}` placeholder, not a general Go template. Template syntax, available values, validation, defaults, and compatibility remain open for review. Helm OCI handling also needs separate review rather than assuming all OCI consumers use the same encoding.
 
 ## Consequences
 
@@ -53,6 +55,7 @@ Container publishers need a valid tag representation separate from the canonical
 - Tags differing only in build metadata have equal SemVer precedence. The implementation must avoid implying that metadata changes release ordering and should define deterministic behavior for ties.
 - The requester currently only needs the Git tag; exposing the canonical version to plugins extends the proposal beyond that use case.
 - Docker image tags cannot contain `+`. With `-` substitution, `1.2.3+build` becomes `1.2.3-build`, which a SemVer consumer reads as a prerelease. Substitution can also produce collisions with existing prerelease tags. Container and Helm OCI conventions, versioning tools, and backwards compatibility must be considered separately.
+- Docker tags need not follow SemVer; consumers such as [Renovate](https://docs.renovatebot.com/modules/versioning/docker/) may interpret them with Docker-specific rules. Configurable tag templates could accommodate different project conventions, subject to publisher validation and compatibility decisions.
 - Workspace behavior needs to cover inherited and per-package configuration and both independent and lockstep releases.
 - Metadata validation must follow SemVer build-metadata rules.
 
