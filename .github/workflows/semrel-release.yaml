@@ -18,6 +18,7 @@ permissions:
 jobs:
   release:
     name: Determine release
+    if: github.event_name == 'workflow_dispatch' && (github.ref_name == 'recovery/semrel-v0.31.0' || github.ref_name == 'recovery/semrel-v0.31.1')
     runs-on: ubuntu-latest
     concurrency:
       # Only version calculation is serialized. Exact downstream jobs never
@@ -25,6 +26,7 @@ jobs:
       group: semrel-orchestrator-${{ github.ref }}
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
       id-token: write
       pull-requests: write
@@ -43,6 +45,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ github.ref_name == 'recovery/semrel-v0.31.0' && 'v0.31.0' || 'v0.31.1' }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Go
@@ -52,6 +55,7 @@ jobs:
           cache: true
 
       - name: Build semrel from source
+        if: ${{ false }}
         run: go build -ldflags="-s -w" -o "${RUNNER_TEMP}/semrel" ./cmd/semrel
 
       - name: Configure git identity
@@ -62,8 +66,32 @@ jobs:
       - name: Run semrel release
         id: semrel
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: '"${RUNNER_TEMP}/semrel" release --github-output'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${GITHUB_REF_NAME}" in
+            recovery/semrel-v0.31.0)
+              tag=v0.31.0
+              source_sha=b0e1cf7f00846eecc29fc166b057eb5a5ae6410a
+              original_run=48721293259
+              ;;
+            recovery/semrel-v0.31.1)
+              tag=v0.31.1
+              source_sha=53508121fbbedf5aed97a0483b4f3a0f0f2205f1
+              original_run=48759254529
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "$(git rev-parse HEAD)" == "${source_sha}" ]]
+          [[ "$(git rev-parse "${tag}^{commit}")" == "${source_sha}" ]]
+          gh run download "${original_run}" --repo "${GITHUB_REPOSITORY}" --name generated-changelog --dir .
+          {
+            printf 'released=true\ntag=%s\nversion=%s\nbump=recovery\n' "${tag}" "${tag#v}"
+            printf 'changelog<<SEMREL_RECOVERY_CHANGELOG\n'
+            awk 'NR > 1 && /^## v[0-9]/ {exit} {print}' CHANGELOG.md
+            printf '\nRecovered from source tag %s (commit %s). Container images use the repaired Dockerfile from workflow commit %s. Build attestations identify both revisions.\n' "${tag}" "${source_sha}" "${GITHUB_SHA}"
+            printf 'SEMREL_RECOVERY_CHANGELOG\n'
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Capture release source
         id: source
@@ -81,7 +109,7 @@ jobs:
 
       - name: Push tag to GitHub
         id: tag
-        if: steps.semrel.outputs.released == 'true'
+        if: ${{ false }}
         env:
           TAG: ${{ steps.semrel.outputs.tag }}
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
@@ -234,7 +262,11 @@ jobs:
       - name: Check out released tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           ref: ${{ needs.release.outputs.source_sha }}
+
+      - name: Use repaired container recipe
+        run: git show "${GITHUB_SHA}:Dockerfile" > Dockerfile
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -256,6 +288,8 @@ jobs:
             VERSION=${{ needs.release.outputs.tag }}
             BUILD_DATE=${{ needs.release.outputs.build_date }}
             VCS_REF=${{ needs.release.outputs.source_sha }}
+          labels: |
+            io.semrel.recovery.recipe-revision=${{ github.sha }}
           cache-from: type=gha,scope=validation-${{ matrix.target }}-${{ matrix.platform.arch }}
           cache-to: type=gha,mode=max,scope=validation-${{ matrix.target }}-${{ matrix.platform.arch }}
           provenance: true
@@ -572,6 +606,7 @@ jobs:
           create_manifest distroless "${DISTROLESS_TAGS}" "${DISTROLESS_AMD64}" "${DISTROLESS_ARM64}" "${DISTROLESS_AMD64_IMAGE}" "${DISTROLESS_ARM64_IMAGE}"
           create_manifest alpine "${ALPINE_TAGS}" "${ALPINE_AMD64}" "${ALPINE_ARM64}" "${ALPINE_AMD64_IMAGE}" "${ALPINE_ARM64_IMAGE}"
           create_manifest action "${ACTION_TAGS}" "${ACTION_AMD64}" "${ACTION_ARM64}" "${ACTION_AMD64_IMAGE}" "${ACTION_ARM64_IMAGE}"
+          [[ "${any_exact_tag_conflict}" == false ]] || exit 1
           printf 'exact_tag_conflict=%s\n' "${any_exact_tag_conflict}" >> "${GITHUB_OUTPUT}"
 
       - name: Sign published image digests
@@ -727,9 +762,33 @@ jobs:
               "${artifact}"
           done
 
+      - name: Prepare recovery provenance
+        env:
+          SOURCE_SHA: ${{ needs.release.outputs.source_sha }}
+          SOURCE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          jq -n --arg source "${SOURCE_SHA}" --arg tag "${SOURCE_TAG}" \
+            --arg recipe "${GITHUB_SHA}" --arg repository "${GITHUB_REPOSITORY}" \
+            --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '{
+              buildDefinition: {
+                buildType: "https://semrel.io/attestations/recovery/v1",
+                externalParameters: {sourceTag: $tag, workflowRevision: $recipe},
+                internalParameters: {},
+                resolvedDependencies: [
+                  {uri: ("git+https://github.com/" + $repository + ".git@refs/tags/" + $tag), digest: {gitCommit: $source}},
+                  {uri: ("git+https://github.com/" + $repository + ".git"), digest: {gitCommit: $recipe}}
+                ]
+              },
+              runDetails: {builder: {id: $run}, metadata: {invocationId: $run}}
+            }' > "${RUNNER_TEMP}/recovery-provenance.json"
+
       - name: Generate release provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
+          predicate-type: https://slsa.dev/provenance/v1
+          predicate-path: ${{ runner.temp }}/recovery-provenance.json
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
@@ -756,6 +815,7 @@ jobs:
 
       - name: Collect commit hashes for release pull requests
         id: commits
+        if: ${{ false }}
         env:
           SOURCE_SHA: ${{ needs.release.outputs.source_sha }}
         run: |
@@ -788,6 +848,7 @@ jobs:
           } >> "${GITHUB_ENV}"
 
       - name: Build provider-github plugin
+        if: ${{ false }}
         # The PR-comment feature is not published to the Semrel plugin registry yet.
         env:
           GOPROXY: direct
@@ -799,18 +860,15 @@ jobs:
 
       - name: Publish GitHub release
         env:
-          PROVIDER_BIN: ${{ runner.temp }}/provider-github-plugin
-          SEMREL_DRY_RUN: "false"
-          SEMREL_NEXT_VERSION: ${{ needs.release.outputs.tag }}
-          SEMREL_PLUGIN_ASSETS: "dist/*.tar.gz,dist/*.zip,dist/checksums.txt,dist/checksums.txt.bundle,dist/*.sigstore.json,dist/*.intoto.jsonl"
-          SEMREL_PLUGIN_COMMENT_ON_PRS: "true"
-          SEMREL_PLUGIN_OWNER: SemRels
-          SEMREL_PLUGIN_REPO: semrel
-          SEMREL_PLUGIN_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SEMREL_COMMIT_HASHES: ${{ steps.commits.outputs.commit_hashes }}
-          SEMREL_TAG_NAME: ${{ needs.release.outputs.tag }}
-          SEMREL_VERSION: ${{ needs.release.outputs.version_short }}
-        run: '"${PROVIDER_BIN}"'
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${SEMREL_CHANGELOG}" > "${RUNNER_TEMP}/release-notes.md"
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --latest=false \
+            --title "${TAG}" --notes-file "${RUNNER_TEMP}/release-notes.md" \
+            dist/*.tar.gz dist/*.zip dist/checksums.txt dist/checksums.txt.bundle \
+            dist/*.sigstore.json dist/*.intoto.jsonl
 
       - name: Release summary
         if: always()
@@ -838,11 +896,7 @@ jobs:
   reconcile:
     name: Reconcile mutable image tags
     needs: [release, docker, publish]
-    if: >-
-      needs.release.outputs.released == 'true' &&
-      needs.release.outputs.stable == 'true' &&
-      needs.docker.result == 'success' &&
-      needs.publish.result == 'success'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     concurrency:
       group: mutable-image-tags
