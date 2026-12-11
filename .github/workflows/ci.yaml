@@ -102,3 +102,24 @@ jobs:
 
       - name: Test GitHub Actions workspace ownership
         run: bash .github/scripts/test-docker-action.sh
+
+  docker-release:
+    name: Release image (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Build and test release image
+        run: |
+          docker build --platform "linux/${{ matrix.arch }}" --target release -t semrel-release-smoke .
+          docker run --rm semrel-release-smoke --help >/dev/null
+          docker run --rm --entrypoint /usr/bin/git semrel-release-smoke --version
+          docker run --rm --entrypoint /usr/bin/git semrel-release-smoke ls-remote https://github.com/SemRels/semrel.git HEAD

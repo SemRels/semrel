@@ -11,6 +11,12 @@
   "schedule": ["before 6am on monday"],
   "packageRules": [
     {
+      "description": "Keep Debian build stages compatible with the Debian 12 distroless release image",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["docker.io/library/debian"],
+      "allowedVersions": "<13"
+    },
+    {
       "matchCategories": [
         "golang"
       ],

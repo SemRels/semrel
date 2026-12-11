@@ -21,16 +21,25 @@ RUN chmod 0555 /semrel
 
 # ── git deps stage (for distroless) ──────────────────────────────────────────
 # Extract git and CA certificates from Debian so they can be copied into the
-# distroless/base image (which has glibc but no package manager).
-FROM docker.io/library/debian:13-slim AS gitdeps
+# distroless/base image (which has glibc but no package manager). Keep this
+# stage on the same Debian major version as the distroless release image.
+FROM docker.io/library/debian:12-slim AS gitdeps
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         git \
         ca-certificates && \
+    mkdir -p /git-libs && \
+    ldd /usr/bin/git /usr/lib/git-core/git-remote-https > /tmp/git-ldd && \
+    ! grep -q 'not found' /tmp/git-ldd && \
+    awk '$2 == "=>" && $3 ~ /^\// {print $3}' /tmp/git-ldd | sort -u | \
+        while read -r lib; do \
+            case "${lib##*/}" in libc.so.6|libresolv.so.2|libcrypto.so.3) continue ;; esac; \
+            cp -L "$lib" /git-libs/; \
+        done && \
     rm -rf /var/lib/apt/lists/*
 
 # Update the Debian 12 OpenSSL package until the distroless base includes it.
-FROM docker.io/library/debian:13-slim AS openssl-fix
+FROM docker.io/library/debian:12-slim AS openssl-fix
 RUN apt-get update && \
     apt-get install -y --no-install-recommends libssl3 && \
     cd /tmp && \
@@ -66,6 +75,8 @@ LABEL org.opencontainers.image.title="semrel" \
 COPY --from=gitdeps /usr/bin/git                /usr/bin/git
 COPY --from=gitdeps /usr/lib/git-core/          /usr/lib/git-core/
 COPY --from=gitdeps /usr/share/git-core/        /usr/share/git-core/
+COPY --from=gitdeps /git-libs/                 /usr/local/lib/semrel-git/
+ENV LD_LIBRARY_PATH=/usr/local/lib/semrel-git
 # CA certificates for HTTPS registry and forge API calls
 COPY --from=gitdeps /etc/ssl/certs/             /etc/ssl/certs/
 COPY --from=gitdeps /usr/share/ca-certificates/ /usr/share/ca-certificates/
