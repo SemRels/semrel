@@ -3,16 +3,18 @@
 ## Session
 
 **Session Title**  
-Releases ohne Node.js: semrels Architektur – v1.0 live auf Cloudland
+Ein Commit. Viele Plugins. Braucht ein Release gRPC? – semrel 1.0 live
 
 **Description**  
-Warum braucht Release-Automatisierung oft eine eigene Runtime und viele transitive Abhängigkeiten? Auf der Cloudland 2026 entstand aus dieser Frage die Idee zu semrel. Ein Jahr später wollen wir auf derselben Bühne v1.0 launchen – und zeigen, was technisch dahintersteckt.
+Ein Commit landet im Repository. Kurz darauf gibt es eine neue Version, Release Notes und veröffentlichte Artefakte. Klingt einfach – aber welche Architektur steckt dahinter, wenn der Release-Prozess erweiterbar, nachvollziehbar und unabhängig von einer zusätzlichen Runtime sein soll?
 
-Wir verfolgen einen Release Schritt für Schritt: Wie werden Git-Commits zu Conventional-Commit-Daten? Wie leitet semrel daraus mit konfigurierbaren Regeln die nächste SemVer-Version ab? Wie entstehen daraus strukturierte Release Notes? Und wie orchestriert der Go-Core eigenständige Plugin-Binärdateien – mit Konfiguration aus YAML, Kontext über Umgebungsvariablen und klaren Fehler- und Exit-Code-Grenzen?
+Auf der Cloudland 2026 entstand die Idee zu semrel. Ein Jahr später kommen wir zurück: mit einer Go-nativen Open-Source-Release-Engine, einer modularen Plugin-Architektur und einem Plan – semrel v1.0 live auf der Cloudland 2027 zu launchen.
 
-Wir zeigen die Architektur vom CLI über Parser, Versionsberechnung und Plugin-Orchestrierung bis zu Updatern und Publishern. Dazu gehören die Trennung von Core und Plugins, der Plugin-Lifecycle, Registry und SHA-256-geprüftes Lockfile. Wir diskutieren auch die Trade-offs: Was wird unabhängiger und reproduzierbarer – und was bedeutet die Prozessgrenze für Schnittstellen, Fehlerdiagnose und Sicherheit? Separate Prozesse sind dabei keine automatische Sandbox.
+Wir verfolgen den Weg vom Conventional Commit über SemVer und Release Notes bis zur Veröffentlichung. Dabei öffnen wir die Architektur: Wie orchestriert der Core eigenständige Plugin-Prozesse? Wie gelangen Konfiguration und Release-Kontext über Prozessgrenzen? Und welche Rolle spielen Registry und Lockfile für reproduzierbare Plugin-Versionen?
 
-Anhand eines konkreten Release-Laufs machen wir die Konzepte greifbar. Der Höhepunkt ist der geplante Live-Launch von semrel v1.0 auf Cloudland 2027. Ihr nehmt Architekturideen für modulare, wartbare und reproduzierbare CI/CD-Werkzeuge mit – unabhängig davon, ob ihr semrel einsetzt.
+Ein Schwerpunkt sind die Entscheidungen hinter den Schnittstellen: typisierte Verträge mit gRPC und Protobuf oder ein schlankes Prozessprotokoll? Wir zeigen, wie semrel heute kommuniziert, und diskutieren die Trade-offs für Kompatibilität, Debugging und Sicherheit – denn separate Prozesse sind keine automatische Sandbox.
+
+Mit einem konkreten Release-Lauf, ehrlichen Lessons Learned und dem geplanten v1.0-Launch auf der Bühne geht es um Architekturideen, die auch für eure eigenen CI/CD- und Plattform-Tools nützlich sind.
 
 **Session Format**  
 Field Report
