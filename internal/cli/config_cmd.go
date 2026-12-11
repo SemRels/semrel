@@ -41,6 +41,7 @@ Config file fields:
       prerelease      pre-release identifier (e.g. "beta" → v1.2.3-beta.1)
       maintenance     only patch bumps allowed (auto-detected for N.x / N.M.x branches)
   tagPrefix           git tag prefix (default: "v")
+  buildMetadata       SemVer build metadata appended to release versions
   rules               commit type → bump level mappings
     - type            commit type (e.g. "feat", "fix", "perf")
       bump            bump level: major, minor, or patch
@@ -431,6 +432,9 @@ func marshalConfigYAML(cfg *config.Config) ([]byte, error) {
 	}
 
 	sb.WriteString(fmt.Sprintf("\ntagPrefix: %q\n", cfg.TagPrefixValue()))
+	if cfg.BuildMetadata != nil {
+		sb.WriteString(fmt.Sprintf("buildMetadata: %q\n", *cfg.BuildMetadata))
+	}
 
 	// Rules
 	sb.WriteString("\n# Commit type → SemVer bump. Breaking changes (feat! / BREAKING CHANGE:) always → major.\n")
@@ -578,6 +582,7 @@ func newConfigSetCommand(configFile *string) *cobra.Command {
 
 Supported keys:
   tagPrefix             — tag prefix string (e.g. "v")
+  buildMetadata         — SemVer build metadata (e.g. "0.84.1")
   branches.0.name       — name of the first release branch
   version_ceiling       — version ceiling constraint
   ceiling_strategy      — how to handle the ceiling: "clamp" or "skip"
@@ -626,6 +631,8 @@ func applyConfigKey(cfg *config.Config, key, value string) error {
 	switch parts[0] {
 	case "tagPrefix", "tag_prefix":
 		cfg.TagPrefix = &value
+	case "buildMetadata", "build_metadata":
+		cfg.BuildMetadata = &value
 	case "version_ceiling":
 		cfg.VersionCeiling = value
 	case "ceiling_strategy":

@@ -177,6 +177,26 @@ tagPrefix = "v"
 { "tagPrefix": "v" }
 ```
 
+### `buildMetadata`
+
+Optional SemVer build metadata appended to the calculated release version. With
+`tagPrefix: ""`, the following example produces a tag such as `1.1.1+0.84.1`:
+
+```yaml
+tagPrefix: ""
+buildMetadata: '{{ env "PRODUCT_VERSION" }}'
+```
+
+Resolved metadata must contain non-empty dot-separated identifiers made of
+ASCII letters, digits, or hyphens. When omitted, release behavior is unchanged.
+Metadata is included in release versions passed to plugins and outputs, but
+does not affect SemVer precedence. If `--next-version` already contains build
+metadata, it cannot be combined with `buildMetadata`. Workspace releases with
+this option are not yet supported. Container tags may require plugin-specific
+encoding because they cannot contain `+`.
+
+The equivalent TOML key is `build_metadata`; JSON uses `buildMetadata`.
+
 ### Configuration templates
 
 Values may use Go templates with Sprout's restricted `env` function:
