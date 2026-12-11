@@ -106,6 +106,9 @@ rules:
 	if summary.NextVersion != "v1.0.1" {
 		t.Fatalf("summary.NextVersion = %q, want v1.0.1", summary.NextVersion)
 	}
+	if !strings.Contains(summary.Changelog, "trigger configured patch release") {
+		t.Fatalf("configured chore should be visible: %s", summary.Changelog)
+	}
 }
 
 func TestChangelogFilePath_Default(t *testing.T) {
