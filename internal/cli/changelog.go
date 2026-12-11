@@ -165,7 +165,7 @@ func runChangelog(ctx context.Context, configFile string, outputFormat string, w
 	nextTag := tagPrefix + nextVer.String()
 
 	gen := changelog.NewGenerator()
-	entry := gen.Generate(nextTag, visibleCommits(parsed, rules))
+	entry := gen.GenerateWithRules(nextTag, parsed, rules)
 
 	if write {
 		if err := writeChangelogEntry(entry, cfg); err != nil {

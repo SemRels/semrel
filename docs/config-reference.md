@@ -237,6 +237,8 @@ rules:
 
 Breaking changes (`feat!`, `BREAKING CHANGE:` footer) always cause a **major** bump regardless of the rules.
 
+The built-in changelog omits `ci`, `chore`, `build`, `style`, `test`, `docs`, and `refactor` commits unless a release rule matches their type and scope. A matching non-hidden rule makes them visible under Other Changes; any matching hidden rule still suppresses them. Breaking changes are always visible, and other unmapped types remain under Other Changes. This filtering does not affect version calculation.
+
 #### Rule fields
 
 | Field | Type | Description |

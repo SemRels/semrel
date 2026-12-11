@@ -303,7 +303,7 @@
     },
     "ReleaseRule": {
       "type": "object",
-      "description": "Maps a conventional commit type (and optionally scope) to a semver bump level. Scope can be a string (exact match), false (scopeless commits only), or omitted (any scope).",
+      "description": "Maps a conventional commit type (and optionally scope) to a semver bump level. Scope can be a string (exact match), false (scopeless commits only), or omitted (any scope). In the built-in changelog, ci, chore, build, style, test, docs and refactor are hidden unless a rule matches; hidden rules still suppress matches and breaking changes are always shown.",
       "additionalProperties": false,
       "required": [
         "type",
