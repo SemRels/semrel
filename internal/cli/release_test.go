@@ -415,6 +415,28 @@ tagPrefix: "v"
 	}
 }
 
+func TestRunReleaseFeatureAfterPatchPrerelease(t *testing.T) {
+	withColorsDisabled(t)
+	repoDir := initReleaseRepo(t)
+	commitReleaseFile(t, repoDir, "README.md", "initial\n", "fix: initial")
+	runReleaseGit(t, repoDir, "tag", "v1.11.1-next.18")
+	commitReleaseFile(t, repoDir, "feature.txt", "feature\n", "feat: add feature")
+	commitReleaseFile(t, repoDir, "fix.txt", "fix\n", "fix: fix issue")
+	writeReleaseConfig(t, repoDir, "schemaVersion: 1\nbranches:\n  - name: main\n    prerelease: next\ntagPrefix: \"v\"\n")
+	withWorkingDir(t, repoDir)
+
+	stdout, _, err := captureReleaseOutput(func() error {
+		return runRelease(context.Background(), true, ".semrel.yaml", false, false, false, "json", false, "", "", "")
+	})
+	if err != nil {
+		t.Fatalf("runRelease() error = %v", err)
+	}
+	summary := decodeReleaseSummary(t, stdout)
+	if summary.NextVersion != "v1.12.0-next.1" {
+		t.Fatalf("summary.NextVersion = %q, want v1.12.0-next.1", summary.NextVersion)
+	}
+}
+
 func TestRunReleaseNextVersionOverride(t *testing.T) {
 	withColorsDisabled(t)
 	repoDir := initReleaseRepo(t)
