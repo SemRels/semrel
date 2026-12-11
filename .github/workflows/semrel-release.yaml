@@ -84,7 +84,8 @@ jobs:
           esac
           [[ "$(git rev-parse HEAD)" == "${source_sha}" ]]
           [[ "$(git rev-parse "${tag}^{commit}")" == "${source_sha}" ]]
-          gh run download "${original_run}" --repo "${GITHUB_REPOSITORY}" --name generated-changelog --dir .
+          gh run download "${original_run}" --repo "${GITHUB_REPOSITORY}" --name generated-changelog --dir "${RUNNER_TEMP}/original-changelog"
+          cp "${RUNNER_TEMP}/original-changelog/CHANGELOG.md" CHANGELOG.md
           {
             printf 'released=true\ntag=%s\nversion=%s\nbump=recovery\n' "${tag}" "${tag#v}"
             printf 'changelog<<SEMREL_RECOVERY_CHANGELOG\n'
