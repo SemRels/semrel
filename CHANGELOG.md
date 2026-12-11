@@ -1,3 +1,11 @@
+## v0.31.1
+
+## What's Changed
+
+### Bug Fixes
+- fix(semver): promote patch prereleases on features (#404) 🤖
+
+**Full Changelog**: v0.31.0...v0.31.1
 ## v0.31.0
 
 ## What's Changed
