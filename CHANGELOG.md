@@ -6,13 +6,31 @@
 - fix(semver): promote patch prereleases on features (#404) 🤖
 
 **Full Changelog**: v0.31.0...v0.31.1
+## v0.31.0
+
+## What's Changed
+
+### Features
+- feat(config): enable contributor and AI release note defaults (#386) 🤖
+
+### Other
+- chore(changelog): update for v0.30.1 [skip ci] (#399) 🤖
+- chore(changelog): update for v0.30.0 [skip ci] (#398) 🤖
+- chore(deps): update renovatebot/github-action action to v48
+- chore(deps): update reviewdog/action-actionlint action to v1.85.0
+- chore(deps): update docker.io/library/alpine docker tag to v3.25
+- chore(deps): update docker.io/library/debian docker tag to v13
+
+**Full Changelog**: v0.30.1...v0.31.0
 
 <details>
 <summary>🤖 AI-Assisted Contributions</summary>
 
 The following changes were co-authored with an AI assistant:
 
-- fix(semver): promote patch prereleases on features (#404) — Co-authored with **GitHub Copilot**
+- feat(config): enable contributor and AI release note defaults (#386) — Co-authored with **GitHub Copilot**
+- chore(changelog): update for v0.30.1 [skip ci] (#399) — Co-authored with **GitHub Copilot**
+- chore(changelog): update for v0.30.0 [skip ci] (#398) — Co-authored with **GitHub Copilot**
 
 _Disclosed in accordance with project AI-usage policy (L-08 §8)._
 </details>
