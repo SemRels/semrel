@@ -38,17 +38,22 @@ RUN apt-get update && \
         done && \
     rm -rf /var/lib/apt/lists/*
 
-# Update the Debian 12 OpenSSL package until the distroless base includes it.
+# Update Debian 12 security packages until the distroless base includes them.
 FROM docker.io/library/debian:12-slim AS openssl-fix
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libssl3 && \
+    apt-get install -y --no-install-recommends libssl3 libc6 && \
     cd /tmp && \
     apt-get download "libssl3=$(dpkg-query -W -f='${Version}' libssl3)" && \
     dpkg-deb --extract ./libssl3_*.deb /patched && \
     dpkg-deb --control ./libssl3_*.deb /tmp/libssl-control && \
     mkdir -p /patched/var/lib/dpkg/status.d && \
     dpkg-query -s libssl3 > /patched/var/lib/dpkg/status.d/libssl3 && \
-    cp /tmp/libssl-control/md5sums /patched/var/lib/dpkg/status.d/libssl3.md5sums
+    cp /tmp/libssl-control/md5sums /patched/var/lib/dpkg/status.d/libssl3.md5sums && \
+    apt-get download "libc6=$(dpkg-query -W -f='${Version}' libc6)" && \
+    dpkg-deb --extract ./libc6_*.deb /patched && \
+    dpkg-deb --control ./libc6_*.deb /tmp/libc-control && \
+    dpkg-query -s libc6 > /patched/var/lib/dpkg/status.d/libc6 && \
+    cp /tmp/libc-control/md5sums /patched/var/lib/dpkg/status.d/libc6.md5sums
 
 # ── distroless release image ───────────────────────────────────────────────────
 # gcr.io/distroless/base-debian12 provides glibc so dynamically-linked git works.
