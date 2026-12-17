@@ -10,6 +10,7 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/SemRels/semrel)](https://goreportcard.com/report/github.com/SemRels/semrel)
 [![CI](https://github.com/SemRels/semrel/actions/workflows/ci.yaml/badge.svg)](https://github.com/SemRels/semrel/actions/workflows/ci.yaml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/SemRels/semrel/badge)](https://scorecard.dev/viewer/?uri=github.com/SemRels/semrel)
+[![REUSE status](https://api.reuse.software/badge/github.com/SemRels/semrel)](https://api.reuse.software/info/github.com/SemRels/semrel)
 [![JSON Schema](https://img.shields.io/badge/schema-registry.semrel.io%2Fschemas%2Fcore%2Fv1.json-blue)](https://registry.semrel.io/schemas/core/v1.json)
 [![Website](https://img.shields.io/badge/docs-www.semrel.io-6366f1)](https://www.semrel.io)
 [![Plugin Registry](https://img.shields.io/badge/plugins-55%20official-10b981)](https://registry.semrel.io)
