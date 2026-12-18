@@ -425,6 +425,9 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
+	if cfg.BuildMetadata != nil && (packagePathFrom(ctx) != "" || inheritedConfigFrom(ctx) != nil) {
+		return fmt.Errorf("buildMetadata is not yet supported for workspace releases")
+	}
 	tagPrefix := cfg.TagPrefixValue()
 
 	// 1a. Warn if config schema is outdated.
@@ -638,6 +641,9 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 		if parseErr != nil {
 			return fmt.Errorf("--next-version %q is not a valid semver: %w", nextVersionOverride, parseErr)
 		}
+		if cfg.BuildMetadata != nil && strings.Contains(nextVersionOverride, "+") {
+			return fmt.Errorf("--next-version must not include build metadata when buildMetadata is configured")
+		}
 		nextVer = overrideVer
 	} else {
 		switch {
@@ -724,6 +730,11 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 			nextTag = tagPrefix + nextVer.String()
 			bump = releaseBumpLabel(currentVersion, nextVer)
 		}
+	}
+
+	if cfg.BuildMetadata != nil {
+		nextVer.Metadata = *cfg.BuildMetadata
+		nextTag = tagPrefix + nextVer.String()
 	}
 
 	// 8. Generate changelog
