@@ -456,6 +456,42 @@ Each package's effective configuration is built from the root config:
 
 See the [Monorepo guide](https://semrel.io/guide/monorepo/) for full details and CI examples.
 
+### `release_pr`
+
+Turns on release-PR mode (bulk versioning). semrel keeps one rolling release
+pull/merge request up to date, and only releases after that request has been
+merged. See [Release-PR mode](release-pr.md) for the full workflow and CI
+examples.
+
+```yaml
+release_pr:
+  enabled: true
+  branch: semrel/release-{branch}     # default
+  title: "chore(release): {version}"  # default, must contain {version}
+  labels: [release]
+  draft: false
+  signoff: false
+  remote: origin
+  on_empty: close                     # close | keep
+  provider:
+    uses: "@semrel/provider-github"
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | bool | `false` | Enable release-PR mode |
+| `branch` | string | `semrel/release-{branch}` | Head branch for the release commit (`{branch}`, `{package}`; `{version}` not allowed) |
+| `base` | string | current branch | Target branch of the request |
+| `title` | string | `chore(release): {version}` | Request title and release-commit subject |
+| `labels` | list | — | Labels added to the request |
+| `draft` | bool | `false` | Open new requests as drafts |
+| `signoff` | bool | `false` | Add `Signed-off-by` to the release commit |
+| `remote` | string | `origin` | Git remote for the release branch |
+| `on_empty` | string | `close` | `close` (close request, delete branch) or `keep` when nothing is releasable |
+| `provider` | plugin | first `provider-*` plugin | Provider plugin that manages the request |
+
+`release_pr` cannot be combined with `workspace` yet.
+
 ## CLI Flags
 
 | Flag | Type | Default | Description |
@@ -501,6 +537,34 @@ semrel release
 semrel release --dry-run
 semrel release --config .semrel.yaml
 semrel release --edit
+```
+
+When `release_pr.enabled` is true, `semrel release` only releases a merged
+release pull/merge request. It finds the release commit by its
+`Semrel-Release: <tag>` trailer, PR-body marker or title, tags exactly that
+version on that commit, pushes the tag to `release_pr.remote`, and skips the
+changelog commit and pre-tag plugins.
+Without a merged release commit it reports "nothing to release".
+
+### `semrel release-pr`
+
+Creates or updates the rolling release pull/merge request (release-PR mode;
+requires `release_pr.enabled: true`). It recalculates the next version and
+changelog, runs pre-tag updaters on the release branch, force-pushes the
+branch with a lease, and upserts the request through the provider plugin.
+When nothing is releasable, it closes a stale request (`release_pr.on_empty`).
+See [Release-PR mode](release-pr.md).
+
+| Flag | Type | Description |
+|------|------|-------------|
+| `--dry-run` | bool | Plan only; no commit, push or forge write |
+| `--github-output` | bool | Write `action`, `version`, `previous_version`, `bump`, `base`, `branch`, `pr_number`, `pr_url`, `pushed`, `dry_run` to `$GITHUB_OUTPUT` |
+| `--gitlab-dotenv` | string | Write the same keys as a GitLab dotenv artifact (`RELEASE_PR_*`) |
+| `--output-file` | string | Write the result to a file (`.json` or `.env`) |
+
+```bash
+semrel release-pr --dry-run
+semrel release && semrel release-pr --github-output
 ```
 
 ### `semrel changelog`

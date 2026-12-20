@@ -262,6 +262,78 @@
           "pattern"
         ]
       }
+    },
+    "release_pr": {
+      "type": "object",
+      "description": "Release-PR mode (bulk versioning). `semrel release-pr` keeps one rolling release pull/merge request up to date with the next version, changelog and updater changes; `semrel release` only releases once that request is merged. Not yet supported together with workspace.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Turn release-PR mode on.",
+          "default": false
+        },
+        "branch": {
+          "type": "string",
+          "description": "Head branch carrying the release commit. Placeholders: {branch} (base branch), {package}. Must not contain {version}.",
+          "default": "semrel/release-{branch}",
+          "minLength": 1,
+          "not": {
+            "pattern": "\\{version\\}"
+          }
+        },
+        "base": {
+          "type": "string",
+          "description": "Branch the release request targets. Default: the branch semrel runs on.",
+          "examples": [
+            "main"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the request and subject of the release commit. Must contain {version}; {branch} and {package} are also expanded.",
+          "default": "chore(release): {version}",
+          "pattern": "\\{version\\}"
+        },
+        "labels": {
+          "type": "array",
+          "description": "Labels added to the release request.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "draft": {
+          "type": "boolean",
+          "description": "Open new release requests as drafts.",
+          "default": false
+        },
+        "signoff": {
+          "type": "boolean",
+          "default": false,
+          "description": "Add a Signed-off-by trailer (git commit --signoff) to the release commit, for repositories that enforce the DCO."
+        },
+        "remote": {
+          "type": "string",
+          "description": "Git remote the release branch is pushed to.",
+          "default": "origin",
+          "minLength": 1
+        },
+        "on_empty": {
+          "type": "string",
+          "description": "What to do with an open release request when nothing is releasable: close it and delete the release branch, or keep it.",
+          "enum": [
+            "close",
+            "keep"
+          ],
+          "default": "close"
+        },
+        "provider": {
+          "$ref": "#/$defs/PluginConfig",
+          "description": "Provider plugin that manages the request. Default: the first configured plugin whose name contains 'provider-'."
+        }
+      }
     }
   },
   "$defs": {
