@@ -1043,8 +1043,18 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 		if err := repo.PushTag(ctx, cfg.ReleasePR.RemoteName(), nextTag); err != nil {
 			fmt.Fprintln(os.Stderr, colors.Warning(fmt.Sprintf("warning: %v — push the tag before providers create it at HEAD", err)))
 		}
-	} else if err := repo.CreateTag(ctx, nextTag, "Release "+nextTag); err != nil {
-		return fmt.Errorf("creating tag: %w", err)
+	} else {
+		if err := repo.CreateTag(ctx, nextTag, "Release "+nextTag); err != nil {
+			return fmt.Errorf("creating tag: %w", err)
+		}
+		// Same reasoning as above: the tag must exist remotely before
+		// providers run, otherwise they create it at the remote branch HEAD
+		// and the CHANGELOG/version-bump commit is lost.
+		if remote := cfg.ReleasePR.RemoteName(); repo.HasRemote(ctx, remote) {
+			if err := repo.PushTag(ctx, remote, nextTag); err != nil {
+				fmt.Fprintln(os.Stderr, colors.Warning(fmt.Sprintf("warning: %v — push the tag before providers create it at HEAD", err)))
+			}
+		}
 	}
 	if outputFormat != "json" {
 		printStatus(os.Stdout, "✓", "git", "created tag "+colors.Bold(nextTag),
