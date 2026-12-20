@@ -956,3 +956,39 @@ func TestRunReleaseDryRunWarnsOnUnsupportedPlugin(t *testing.T) {
 		t.Fatalf("expected unsupported dry-run warning on stderr, got: %q", stderr)
 	}
 }
+
+// Providers create a missing remote tag at the branch HEAD, which would drop
+// the CHANGELOG/version-bump commit. The tag must be pushed before them.
+func TestReleasePushesTagAtReleaseCommitBeforeProviders(t *testing.T) {
+	withColorsDisabled(t)
+	t.Setenv(registry.EnvRegistryURL, "http://127.0.0.1:0")
+	t.Setenv(registry.EnvCacheDir, t.TempDir())
+	repoDir := initReleaseRepo(t)
+	remote := t.TempDir()
+	runReleaseGit(t, remote, "init", "--bare", "--quiet")
+	commitReleaseFile(t, repoDir, "README.md", "hello\n", "feat: initial")
+	runReleaseGit(t, repoDir, "tag", "v0.1.0")
+	commitReleaseFile(t, repoDir, "feature.txt", "new feature\n", "feat: add release flow")
+	writeReleaseConfig(t, repoDir, "schemaVersion: 1\nbranches:\n  - name: main\ntagPrefix: \"v\"\n")
+	runReleaseGit(t, repoDir, "add", ".semrel.yaml")
+	runReleaseGit(t, repoDir, "commit", "--quiet", "-m", "chore: config")
+	runReleaseGit(t, repoDir, "remote", "add", "origin", remote)
+	runReleaseGit(t, repoDir, "push", "--quiet", "origin", "main", "--tags")
+	remoteMain := strings.TrimSpace(runReleaseGit(t, repoDir, "rev-parse", "HEAD"))
+
+	withWorkingDir(t, repoDir)
+	if _, stderr, err := captureReleaseOutput(func() error {
+		return runRelease(context.Background(), false, ".semrel.yaml", false, false, false, "text", false, "", "", "")
+	}); err != nil {
+		t.Fatalf("runRelease() error = %v (stderr %q)", err, stderr)
+	}
+
+	out, err := exec.Command("git", "--git-dir", remote, "rev-parse", "refs/tags/v0.2.0^{commit}").CombinedOutput()
+	if err != nil {
+		t.Fatalf("remote tag v0.2.0 missing: %v %s", err, out)
+	}
+	local := strings.TrimSpace(runReleaseGit(t, repoDir, "rev-parse", "HEAD"))
+	if got := strings.TrimSpace(string(out)); got != local || got == remoteMain {
+		t.Fatalf("remote tag at %s, want release commit %s (remote main %s)", got, local, remoteMain)
+	}
+}

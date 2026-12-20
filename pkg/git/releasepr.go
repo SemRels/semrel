@@ -177,6 +177,12 @@ func (r *Repository) CreateTagAt(ctx context.Context, tag, message, rev string) 
 	return nil
 }
 
+// HasRemote reports whether a remote with the given name is configured.
+func (r *Repository) HasRemote(ctx context.Context, remote string) bool {
+	_, err := r.git(ctx, "remote", "get-url", remote)
+	return err == nil
+}
+
 // PushTag pushes a single tag to remote.
 func (r *Repository) PushTag(ctx context.Context, remote, tag string) error {
 	if _, err := r.git(ctx, "push", "--quiet", remote, "refs/tags/"+tag+":refs/tags/"+tag); err != nil {
