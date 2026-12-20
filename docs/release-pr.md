@@ -235,7 +235,7 @@ The gRPC equivalents are `ProviderPlugin.UpsertPullRequest` and
   `{package}` in `branch` and `title` and a `package` field in the marker for
   one request per package (`semrel/release-main-api`). A combined request
   would carry one trailer per package. See
-  [ADR-005](adr/ADR-005-release-pr-mode.md).
+  [ADR-042](adr/ADR-042-ai-native-semrel.md).
 - One release request per base branch. When `base` is unset, each release
   branch (including prerelease channels) gets its own request. Prerelease
   channels are not covered by tests yet.
