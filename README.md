@@ -34,6 +34,7 @@
 | **Air-Gap / Offline CI** | **✅ Native (`.semrel.lock` + SHA-256)** | ❌ Requires npm registry | ✅ | ❌ | ❌ |
 | **Supply-Chain Security** | **✅ Cosign v3 + SBOM + SLSA L1** | ❌ 400+ transitive npm deps | ✅ Cosign + SBOM | ❌ | ❌ |
 | **Plugin Ecosystem** | **55 official plugins (any binary)** | JavaScript-only npm packages | Built-in Go steps | Hardcoded | JavaScript-only |
+| **Official MCP Server for AI Agents** | **✅ `semrel-mcp` (registry, CLI & CI generator)** | ❌ | ✅ `goreleaser-mcp` (config checks & docs) | ❌ | ❌ |
 | **Monorepo Workspaces** | **✅ 100% Free (`semrel workspace`)** | ✅ Community plugins | 💰 Pro tier ($3,300/yr) | ✅ | ✅ |
 | **Enterprise / GHES / Free** | **✅ Apache 2.0 ($0 forever)** | ✅ MIT | 💰 Pro paywall | ✅ Apache 2.0 | ✅ MIT |
 
@@ -53,6 +54,7 @@
 - 🔐 **Supply-Chain Security by Default** — Keyless Sigstore Cosign v3 (`--bundle`) signatures, CycloneDX & SPDX SBOMs, and SLSA Level 1 provenance attestations.
 - 🏢 **Multi-Forge & Enterprise Ready** — First-class support for GitHub.com, GitHub Enterprise Server (GHES `/api/v3` & custom CA), Data Residency (`*.ghe.com`), GitLab CI, Gitea, Forgejo, Bitbucket Cloud, and CircleCI, including automatic PR/MR release comments.
 - 🔀 **Release-PR Mode (`semrel release-pr`)** — Bulk versioning: semrel keeps one rolling `chore(release): vX.Y.Z` pull/merge request with the calculated version and changelog, and releases exactly that version once it is merged ([docs](docs/release-pr.md)).
+- 🤖 **AI-Native (MCP Server & AI Tooling Updaters, preview)** — The official [`semrel-mcp`](https://github.com/SemRels/semrel-mcp) Model Context Protocol server lets Copilot, Claude, Cursor & co. search the registry, install plugins, validate config, run `doctor`/`lint`/`commitlint`/dry-runs, and generate a `.semrel.yaml` plus a CI pipeline for your environment — real releases stay opt-in. [`updater-ai-plugin`](https://github.com/SemRels/updater-ai-plugin) and [`updater-mcp`](https://github.com/SemRels/updater-mcp) version Claude/Copilot/Codex plugins, Agent Skills, custom agents, and MCP `server.json` manifests ([guide](https://www.semrel.io/guide/ai-mcp/), [ADR-042](docs/adr/ADR-042-ai-native-semrel.md)).
 - ✅ **Built-in DX (`doctor` & `commitlint`)** — Pre-flight environment diagnostics (`semrel doctor`), Git-hook commit linting (`semrel commitlint --commit-msg-file`), and IDE autocomplete via published [JSON Schemas](https://www.semrel.io/guide/schemas/).
 
 ## Installation
