@@ -52,6 +52,7 @@
 - 📝 **Rich Changelogs, AI Disclosure & Contributor MVPs** — Keep-a-Changelog Markdown & HTML generation with automatic AI co-author disclosure badges (`🤖`) and first-time contributor / `🏆 Release MVP` recognition.
 - 🔐 **Supply-Chain Security by Default** — Keyless Sigstore Cosign v3 (`--bundle`) signatures, CycloneDX & SPDX SBOMs, and SLSA Level 1 provenance attestations.
 - 🏢 **Multi-Forge & Enterprise Ready** — First-class support for GitHub.com, GitHub Enterprise Server (GHES `/api/v3` & custom CA), Data Residency (`*.ghe.com`), GitLab CI, Gitea, Forgejo, Bitbucket Cloud, and CircleCI, including automatic PR/MR release comments.
+- 🔀 **Release-PR Mode (`semrel release-pr`)** — Bulk versioning: semrel keeps one rolling `chore(release): vX.Y.Z` pull/merge request with the calculated version and changelog, and releases exactly that version once it is merged ([docs](docs/release-pr.md)).
 - ✅ **Built-in DX (`doctor` & `commitlint`)** — Pre-flight environment diagnostics (`semrel doctor`), Git-hook commit linting (`semrel commitlint --commit-msg-file`), and IDE autocomplete via published [JSON Schemas](https://www.semrel.io/guide/schemas/).
 
 ## Installation
@@ -148,6 +149,7 @@ semrel release --github-output
 | Command | Description |
 |---------|-------------|
 | `semrel release` | Run the full semantic release pipeline from commit analysis through tagging, packaging, publishing, and hooks. |
+| `semrel release-pr` | Open or update the rolling release pull/merge request (release-PR mode); merging it lets `semrel release` tag exactly that version. See [docs/release-pr.md](docs/release-pr.md). |
 | `semrel workspace release` | Run topological monorepo releases across multiple independent or lockstep packages. |
 | `semrel changelog` | Generate unreleased changelog entries without creating a release. |
 | `semrel lint` | Validate commits since the last tag against Conventional Commits. |

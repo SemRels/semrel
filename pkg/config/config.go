@@ -53,6 +53,89 @@ type Config struct {
 	// Workspace configures multi-package (monorepo) workspace mode.
 	// When set, `semrel workspace release` orchestrates all configured packages.
 	Workspace *WorkspaceConfig `yaml:"workspace,omitempty" toml:"workspace" json:"workspace,omitempty"`
+	// ReleasePR enables release-PR mode (bulk versioning): `semrel release-pr`
+	// maintains one rolling release pull/merge request and `semrel release`
+	// only releases once that request has been merged.
+	ReleasePR *ReleasePRConfig `yaml:"release_pr,omitempty" toml:"release_pr" json:"release_pr,omitempty"`
+}
+
+// Release-PR defaults.
+const (
+	DefaultReleasePRBranch = "semrel/release-{branch}"
+	DefaultReleasePRTitle  = "chore(release): {version}"
+	DefaultReleasePRRemote = "origin"
+	ReleasePROnEmptyClose  = "close"
+	ReleasePROnEmptyKeep   = "keep"
+)
+
+// ReleasePRConfig configures release-PR mode. Placeholders {version},
+// {branch} (the base branch) and {package} are expanded in Branch and Title.
+type ReleasePRConfig struct {
+	// Enabled turns release-PR mode on.
+	Enabled bool `yaml:"enabled" toml:"enabled" json:"enabled"`
+	// Branch is the head branch carrying the release commit.
+	// Default "semrel/release-{branch}".
+	Branch string `yaml:"branch,omitempty" toml:"branch" json:"branch,omitempty"`
+	// Base is the branch the release request targets. Default: the current
+	// release branch.
+	Base string `yaml:"base,omitempty" toml:"base" json:"base,omitempty"`
+	// Title of the request and subject of the release commit.
+	// Default "chore(release): {version}".
+	Title string `yaml:"title,omitempty" toml:"title" json:"title,omitempty"`
+	// Labels added to the request.
+	Labels []string `yaml:"labels,omitempty" toml:"labels" json:"labels,omitempty"`
+	// Draft opens new requests as drafts.
+	Draft bool `yaml:"draft,omitempty" toml:"draft" json:"draft,omitempty"`
+	// Signoff adds a Signed-off-by trailer (git commit --signoff) to the
+	// release commit, for repositories that enforce the DCO.
+	Signoff bool `yaml:"signoff,omitempty" toml:"signoff" json:"signoff,omitempty"`
+	// Remote is the git remote the release branch is pushed to. Default "origin".
+	Remote string `yaml:"remote,omitempty" toml:"remote" json:"remote,omitempty"`
+	// OnEmpty controls what happens to an open release request when no
+	// releasable commits are left: "close" (default) closes it and deletes the
+	// release branch, "keep" leaves it untouched.
+	OnEmpty string `yaml:"on_empty,omitempty" toml:"on_empty" json:"on_empty,omitempty"`
+	// Provider is the provider plugin that manages the request. When unset,
+	// the first configured plugin whose uses/path/name contains "provider-"
+	// is used.
+	Provider *PluginConfig `yaml:"provider,omitempty" toml:"provider" json:"provider,omitempty"`
+}
+
+// ReleasePREnabled reports whether release-PR mode is on.
+func (c *Config) ReleasePREnabled() bool {
+	return c.ReleasePR != nil && c.ReleasePR.Enabled
+}
+
+// BranchTemplate returns the configured head branch template or the default.
+func (r *ReleasePRConfig) BranchTemplate() string {
+	if r == nil || strings.TrimSpace(r.Branch) == "" {
+		return DefaultReleasePRBranch
+	}
+	return strings.TrimSpace(r.Branch)
+}
+
+// TitleTemplate returns the configured title template or the default.
+func (r *ReleasePRConfig) TitleTemplate() string {
+	if r == nil || strings.TrimSpace(r.Title) == "" {
+		return DefaultReleasePRTitle
+	}
+	return strings.TrimSpace(r.Title)
+}
+
+// RemoteName returns the configured git remote or "origin".
+func (r *ReleasePRConfig) RemoteName() string {
+	if r == nil || strings.TrimSpace(r.Remote) == "" {
+		return DefaultReleasePRRemote
+	}
+	return strings.TrimSpace(r.Remote)
+}
+
+// OnEmptyAction returns the configured on_empty action or "close".
+func (r *ReleasePRConfig) OnEmptyAction() string {
+	if r == nil || strings.TrimSpace(r.OnEmpty) == "" {
+		return ReleasePROnEmptyClose
+	}
+	return strings.TrimSpace(r.OnEmpty)
 }
 
 // WorkspaceConfig enables multi-package workspace (monorepo) mode.
@@ -300,10 +383,43 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if rp := c.ReleasePR; rp != nil {
+		errs = append(errs, rp.validate()...)
+	}
+
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
 	}
 	return nil
+}
+
+func (r *ReleasePRConfig) validate() []string {
+	var errs []string
+	if r.OnEmpty != "" && r.OnEmpty != ReleasePROnEmptyClose && r.OnEmpty != ReleasePROnEmptyKeep {
+		errs = append(errs, fmt.Sprintf("release_pr.on_empty %q is not valid (must be close or keep)", r.OnEmpty))
+	}
+	if !strings.Contains(r.TitleTemplate(), "{version}") {
+		errs = append(errs, "release_pr.title must contain the {version} placeholder")
+	}
+	branch := r.BranchTemplate()
+	if strings.Contains(branch, "{version}") {
+		errs = append(errs, "release_pr.branch must not contain {version}: the release branch is reused for every version")
+	}
+	if strings.ContainsAny(branch, " \t~^:?*[\\") || strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") {
+		errs = append(errs, fmt.Sprintf("release_pr.branch %q is not a valid git branch name", branch))
+	}
+	if strings.ContainsAny(r.Base, " \t~^:?*[\\") {
+		errs = append(errs, fmt.Sprintf("release_pr.base %q is not a valid git branch name", r.Base))
+	}
+	for i, l := range r.Labels {
+		if strings.TrimSpace(l) == "" {
+			errs = append(errs, fmt.Sprintf("release_pr.labels[%d]: must not be empty", i))
+		}
+	}
+	if p := r.Provider; p != nil && strings.TrimSpace(p.Uses) == "" && strings.TrimSpace(p.Path) == "" {
+		errs = append(errs, "release_pr.provider: either 'uses' or 'path' must be set")
+	}
+	return errs
 }
 
 // envVarPattern matches ${env.VAR_NAME} placeholders in raw config data.
@@ -490,6 +606,9 @@ func mergeConfig(dst, over *Config) {
 	}
 	if over.TagExistsStrategy != "" {
 		dst.TagExistsStrategy = over.TagExistsStrategy
+	}
+	if over.ReleasePR != nil {
+		dst.ReleasePR = over.ReleasePR
 	}
 }
 
