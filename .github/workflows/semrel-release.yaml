@@ -812,6 +812,26 @@ jobs:
           SEMREL_VERSION: ${{ needs.release.outputs.version_short }}
         run: '"${PROVIDER_BIN}"'
 
+      # Announce the release in the SemRels Discord #releases channel (dogfooding).
+      # Like provider-github, hook-discord is invoked directly here (not from
+      # .semrel.yaml) so it runs only after the GitHub release exists. A failed
+      # notification must never fail the release pipeline.
+      - name: Announce release on Discord
+        continue-on-error: true
+        env:
+          SEMREL_DRY_RUN: "false"
+          SEMREL_PLUGIN_DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          SEMREL_PLUGIN_MAX_RETRIES: "3"
+          SEMREL_PLUGIN_RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ needs.release.outputs.tag }}
+          SEMREL_PLUGIN_REPOSITORY: https://github.com/${{ github.repository }}
+          SEMREL_PLUGIN_RETRY_DELAY: "5s"
+          SEMREL_TAG_NAME: ${{ needs.release.outputs.tag }}
+          SEMREL_VERSION: ${{ needs.release.outputs.version_short }}
+        run: |
+          set -euo pipefail
+          GOBIN="${RUNNER_TEMP}/hook-discord" go install github.com/SemRels/hook-discord/cmd/plugin@v0.3.4
+          "${RUNNER_TEMP}/hook-discord/plugin"
+
       - name: Release summary
         if: always()
         env:
