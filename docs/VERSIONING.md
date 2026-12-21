@@ -92,6 +92,7 @@ For a project starting at v0.1.0:
 **Pre-Release Numbering:**
 - Counter auto-increments per version & channel
 - v0.2.0-alpha.1, v0.2.0-alpha.2, ... then v0.2.0-beta.1
+- A feature after a patch pre-release starts a minor series: v1.11.1-next.18 becomes v1.12.0-next.1.
 - Persisted in git tags and version files
 
 ## Branch Management
