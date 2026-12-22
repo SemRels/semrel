@@ -20,9 +20,8 @@
 # Release-PR mode (docs/release-pr.md): every push to main runs
 # `semrel release-pr`, which keeps one rolling "chore(release): vX.Y.Z" pull
 # request up to date (version, CHANGELOG.md). Merging that pull request makes
-# the next `semrel release` tag exactly the version it carries. The release-PR
-# provider is provider-github built by the workflow into .semrel/plugins/
-# until a registry release supports UpsertPullRequest.
+# the next `semrel release` tag exactly the version it carries. Semrel restores
+# the release-PR provider from the registry using the pin in .semrel.lock.
 
 schemaVersion: 1
 branches:
@@ -59,4 +58,4 @@ release_pr:
     # The DCO workflow requires Signed-off-by on every commit.
     signoff: true
     provider:
-        path: .semrel/plugins/provider-github-release-pr
+        uses: "@semrel/provider-github"
