@@ -151,6 +151,27 @@ tagPrefix: v
 	}
 }
 
+func TestRunConfigSetBuildMetadata(t *testing.T) {
+	cfgPath := writeTestConfig(t, t.TempDir(), "branches:\n  - name: main\n")
+	if err := runConfigSet(cfgPath, "buildMetadata", "0.84.1"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BuildMetadata == nil || *cfg.BuildMetadata != "0.84.1" {
+		t.Fatalf("BuildMetadata = %v", cfg.BuildMetadata)
+	}
+	if err := runConfigSet(cfgPath, "buildMetadata", "bad+value"); err == nil {
+		t.Fatal("expected invalid metadata to be rejected")
+	}
+	cfg, err = config.LoadConfig(cfgPath)
+	if err != nil || cfg.BuildMetadata == nil || *cfg.BuildMetadata != "0.84.1" {
+		t.Fatalf("invalid update changed config: cfg=%+v err=%v", cfg, err)
+	}
+}
+
 func TestDefaultConfig_UsesDefaultTagPrefix(t *testing.T) {
 	cfg := defaultConfig()
 

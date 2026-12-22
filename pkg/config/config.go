@@ -38,6 +38,7 @@ type Config struct {
 	// TagPrefix is the prefix prepended to release tags. A nil value uses the
 	// default "v"; a non-nil empty value intentionally disables the prefix.
 	TagPrefix       *string        `yaml:"tagPrefix,omitempty" toml:"tag_prefix" json:"tag_prefix,omitempty"`
+	BuildMetadata   *string        `yaml:"buildMetadata,omitempty" toml:"build_metadata" json:"buildMetadata,omitempty"`
 	Rules           []ReleaseRule  `yaml:"rules" toml:"rules" json:"rules"`
 	Plugins         []PluginConfig `yaml:"plugins,omitempty" toml:"plugins" json:"plugins,omitempty"`
 	VersionCeiling  string         `yaml:"version_ceiling,omitempty" toml:"version_ceiling" json:"version_ceiling,omitempty"`
@@ -179,6 +180,8 @@ type PluginConfig struct {
 	Phase string `yaml:"phase,omitempty" toml:"phase" json:"phase,omitempty"`
 }
 
+var buildMetadataPattern = regexp.MustCompile(`^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$`)
+
 // Validate checks the configuration for semantic errors beyond YAML parsing.
 // Returns a multi-error string describing all validation failures, or nil if valid.
 // See: https://github.com/SemRels/semrel/issues/15
@@ -188,6 +191,9 @@ func (c *Config) Validate() error {
 	// Tag prefix must not contain spaces or look like a semver component
 	if c.TagPrefix != nil && strings.ContainsAny(*c.TagPrefix, " \t\n") {
 		errs = append(errs, "tagPrefix must not contain whitespace")
+	}
+	if c.BuildMetadata != nil && !buildMetadataPattern.MatchString(*c.BuildMetadata) {
+		errs = append(errs, "buildMetadata must be non-empty SemVer build identifiers separated by dots")
 	}
 
 	// Branch names must not be empty
@@ -472,6 +478,9 @@ func mergeConfig(dst, over *Config) {
 	}
 	if over.TagPrefix != nil {
 		dst.TagPrefix = over.TagPrefix
+	}
+	if over.BuildMetadata != nil {
+		dst.BuildMetadata = over.BuildMetadata
 	}
 	if len(over.Rules) > 0 {
 		dst.Rules = over.Rules
