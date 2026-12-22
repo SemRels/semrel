@@ -67,17 +67,6 @@ jobs:
           git config user.name "semrel-bot"
           git config user.email "semrel-bot@users.noreply.github.com"
 
-      - name: Build provider-github plugin (release-PR support)
-        # UpsertPullRequest/ClosePullRequest are not in a registry release yet.
-        env:
-          GOPROXY: direct
-          GOSUMDB: "off"
-        run: |
-          set -euo pipefail
-          go install github.com/SemRels/provider-github/cmd/plugin@d9baef7ef17290a0ae061a3218fcafead4269233
-          mkdir -p .semrel/plugins
-          mv "$(go env GOPATH)/bin/plugin" .semrel/plugins/provider-github-release-pr
-
       - name: Run semrel release
         id: semrel
         env:
