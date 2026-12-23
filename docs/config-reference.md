@@ -279,6 +279,8 @@ plugins:
 
 `args:` values are exposed to the plugin process as `SEMREL_PLUGIN_<KEY>` environment variables. Keys are uppercased and normalized by replacing `-`, `.`, and spaces with `_`.
 
+The reserved `protocol` arg (`auto`, `legacy`, or `grpc`) selects the plugin transport and is not passed to the plugin. Without it, the `SEMREL_PLUGIN_PROTOCOL` environment variable applies to all plugins (default `auto`: gRPC when the plugin answers the go-plugin handshake, otherwise the legacy env protocol). See [Plugin protocols](plugin-development.md#plugin-protocols-grpc-and-legacy).
+
 #### Common standalone plugins
 
 | Name | Type | Binary | Repository |
@@ -314,7 +316,7 @@ plugins:
 |-------|------|-------------|
 | `uses` | string | Plugin name that resolves to `semrel-plugin-<uses>` |
 | `path` | string | Optional explicit path to a plugin binary |
-| `args` | map | Plugin-specific arguments, exposed as `SEMREL_PLUGIN_<KEY>` env vars |
+| `args` | map | Plugin-specific arguments, exposed as `SEMREL_PLUGIN_<KEY>` env vars (except the reserved `protocol` key) |
 | `phase` | string | When to run: `condition`, `generator`, `pre-tag`, or `release` (default: `release`) |
 
 #### Local development example

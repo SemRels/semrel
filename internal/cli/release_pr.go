@@ -530,11 +530,11 @@ func callReleasePRProvider(ctx context.Context, cfg *config.Config, summary Rele
 
 	env := scrubReleasePREnv(os.Environ())
 	env = append(env, scrubReleasePREnv(releaseContextEnv(summary, dryRun))...)
+	// Release-PR mode is env-protocol only (see ADR-001); args are passed
+	// like for every other plugin call, without the host-only protocol key.
 	var args []string
-	for k, v := range spec.Config {
-		if val := fmt.Sprintf("%v", v); val != "" {
-			args = append(args, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+val)
-		}
+	for k, v := range pluginArgs(spec) {
+		args = append(args, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+v)
 	}
 	env = append(env, scrubReleasePREnv(args)...)
 	env = append(env, req.Environ()...)

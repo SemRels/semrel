@@ -37,6 +37,68 @@ When a plugin is invoked, semrel:
 3. Adds plugin-specific config from `args:` as `SEMREL_PLUGIN_<KEY>` variables
 4. Treats exit code `0` as success and any non-zero exit code as failure
 
+This is the **legacy env protocol**. semrel also speaks the **gRPC protocol**
+from [ADR-001](adr/ADR-001-grpc-plugin-transport.md); see
+[Plugin protocols](#plugin-protocols-grpc-and-legacy) below. Every existing
+env-protocol plugin keeps working unchanged.
+
+## Plugin protocols (gRPC and legacy)
+
+semrel starts every plugin binary **exactly once**, with the full legacy
+environment plus the go-plugin magic cookie (`SEMREL_PLUGIN=semrel-v1`,
+`PLUGIN_PROTOCOL_VERSIONS=1`). The first line the plugin writes to `stdout`
+decides the protocol:
+
+- **gRPC handshake** (`1|1|tcp|127.0.0.1:1234|grpc` or a unix socket): semrel
+  attaches a gRPC client, calls `MetadataPlugin.GetInfo`, then calls the RPC
+  that matches the phase (see the table below).
+- **Anything else** (or no output at all): the plugin is already running its
+  env-protocol logic. Its output is forwarded unchanged and the exit code
+  decides success, exactly as before.
+
+Plugins built with the [semrel-api SDK](https://github.com/SemRels/semrel-api)
+(`sdk.Serve`) are dual-mode: they serve gRPC when the cookie is present and
+fall back to the env protocol otherwise, so they also work with older semrel
+cores.
+
+| Phase | gRPC dispatch (by `GetInfo` categories) |
+|-------|------------------------------------------|
+| `condition` | `ConditionPlugin.Verify` |
+| analyzer (dry-run) | `AnalyzerPlugin.Analyze` |
+| `generator` | `GeneratorPlugin.GenerateNotes` — the returned notes become the changelog |
+| `pre-tag` | `UpdaterPlugin.Update` |
+| `release` | first matching of `PublisherPlugin.Publish`, `ProviderPlugin.CreateRelease`, `HooksPlugin.OnSuccess`, `UpdaterPlugin.Update` |
+
+A gRPC plugin that does not declare the category required by its phase fails
+with an error suggesting `protocol: legacy`. RPC errors and non-empty
+`error_message` fields fail the plugin; `ExecutionReport.output` is printed
+like legacy `stdout`, and `ExecutionReport.summary_json` feeds the dry-run
+summary. For gRPC plugins the dry-run capabilities come from `GetInfo`
+(`schema_version`, `supports_dry_run`) instead of the `plugin_schema_version`
+`stderr` markers.
+
+### Forcing a protocol
+
+| Setting | Scope | Values |
+|---------|-------|--------|
+| `protocol:` in a plugin's `args:` | one plugin | `auto` (default), `legacy`, `grpc` |
+| `SEMREL_PLUGIN_PROTOCOL` env var | all plugins without their own `protocol:` | `auto` (default), `legacy`, `grpc` |
+
+- `legacy` starts the plugin without the cookie: byte-for-byte the pre-gRPC
+  behaviour.
+- `grpc` requires a handshake within 30 seconds and fails otherwise.
+- The `protocol` key is consumed by semrel and is **not** passed to the plugin
+  as `SEMREL_PLUGIN_PROTOCOL`.
+
+### Compatibility
+
+| Core | Plugin | Result |
+|------|--------|--------|
+| new | legacy env plugin | legacy protocol; side effects happen once |
+| new | SDK (dual-mode) plugin | gRPC |
+| old | SDK (dual-mode) plugin | legacy protocol (no cookie) |
+| old | legacy env plugin | legacy protocol (unchanged) |
+
 ## Environment variables
 
 ### Release context
@@ -52,6 +114,7 @@ When a plugin is invoked, semrel:
 | `SEMREL_TAG_PREFIX` | Tag prefix configured in `.semrel.yaml` |
 | `SEMREL_CHANGELOG` | Generated release changelog |
 | `SEMREL_DRY_RUN` | `true` or `false` |
+| `SEMREL_PHASE` | Phase the plugin runs in (`condition`, `analyzer`, `generator`, `pre-tag`, `release`); unset for the default release run |
 | `SEMREL_COMMITS` | JSON array of raw commit messages since last release (e.g. `["feat: foo","fix: bar"]`) |
 | `SEMREL_COMMIT_HASHES` | JSON array of full commit hashes since the last release, in the same order as `SEMREL_COMMITS` |
 | `SEMREL_CONTRIBUTORS` | JSON array of per-release contributor metadata sorted by commit count descending (e.g. `[{"name":"Jane Doe","email":"jane@example.com","commits":3,"firstContribution":true}]`) |

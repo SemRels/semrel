@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/SemRels/semrel/internal/colors"
+	"github.com/SemRels/semrel/internal/pluginhost"
 	"github.com/SemRels/semrel/internal/registry"
 	"github.com/SemRels/semrel/pkg/analytics"
 	"github.com/SemRels/semrel/pkg/changelog"
@@ -1134,25 +1135,7 @@ func makePluginRunnerForPhase(dryRun bool, rel ReleaseSummary, phase string) plu
 			return nil
 		}
 
-		cmd := exec.CommandContext(ctx, binPath)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		env := os.Environ()
-		env = append(env, releaseContextEnv(rel, dryRun)...)
-		// Plugin-specific config from .semrel.yaml args.
-		// Only append non-empty values: an empty args entry must not shadow a
-		// SEMREL_PLUGIN_* variable that is already set in the process environment.
-		// Go's exec deduplicates env vars keeping the last occurrence, so appending
-		// SEMREL_PLUGIN_TOKEN="" would silently erase a real token from os.Environ().
-		for k, v := range spec.Config {
-			val := fmt.Sprintf("%v", v)
-			if val == "" {
-				continue // leave the env-var from os.Environ() intact
-			}
-			env = append(env, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+val)
-		}
-		cmd.Env = env
-		if err := cmd.Run(); err != nil {
+		if _, err := runPlugin(ctx, binPath, spec, phase, rel, dryRun, os.Stdout, os.Stderr); err != nil {
 			return err
 		}
 		if styledOutput && phase != "" {
@@ -1179,21 +1162,17 @@ func runGeneratorPlugin(ctx context.Context, spec plugininstance.PluginSpec, rel
 		return "", err
 	}
 
-	var buf strings.Builder
-	cmd := exec.CommandContext(ctx, binPath)
-	cmd.Stdout = &buf // capture stdout — this becomes the new SEMREL_CHANGELOG
-	cmd.Stderr = os.Stderr
-	env := os.Environ()
-	env = append(env, releaseContextEnv(rel, false)...)
-	for k, v := range spec.Config {
-		val := fmt.Sprintf("%v", v)
-		if val != "" {
-			env = append(env, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+val)
-		}
-	}
-	cmd.Env = env
-	if err := cmd.Run(); err != nil {
+	var buf strings.Builder // captured stdout becomes the new SEMREL_CHANGELOG
+	res, err := runPlugin(ctx, binPath, spec, "generator", rel, false, &buf, os.Stderr)
+	if err != nil {
 		return "", err
+	}
+	if res.Protocol == pluginhost.ProtocolGRPC {
+		// gRPC generators return the notes; their report output is diagnostic.
+		if out := buf.String(); out != "" {
+			_, _ = io.WriteString(os.Stderr, out)
+		}
+		return strings.TrimSpace(res.Notes), nil
 	}
 	return strings.TrimSpace(buf.String()), nil
 }
@@ -1224,20 +1203,8 @@ func runDryRunPlugin(ctx context.Context, spec plugininstance.PluginSpec, phase 
 	}
 
 	var stdoutBuf, stderrBuf strings.Builder
-	cmd := exec.CommandContext(ctx, binPath)
-	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = &stderrBuf
-	env := os.Environ()
-	env = append(env, releaseContextEnv(rel, true)...)
-	for k, v := range spec.Config {
-		val := fmt.Sprintf("%v", v)
-		if val == "" {
-			continue
-		}
-		env = append(env, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+val)
-	}
-	cmd.Env = env
-	runErr := cmd.Run()
+	res, runErr := runPlugin(ctx, binPath, spec, phase, rel, true, &stdoutBuf, &stderrBuf)
+	grpcInfo := res != nil && res.Protocol == pluginhost.ProtocolGRPC && res.Info != nil
 
 	explicitDryRunFlag := false
 	for _, rawLine := range strings.Split(strings.ReplaceAll(stderrBuf.String(), "\r\n", "\n"), "\n") {
@@ -1272,7 +1239,16 @@ func runDryRunPlugin(ctx context.Context, spec plugininstance.PluginSpec, phase 
 
 	report.Output = strings.TrimRight(strings.ReplaceAll(stdoutBuf.String(), "\r\n", "\n"), "\n")
 
-	if strings.HasPrefix(strings.TrimSpace(report.Output), "{") {
+	if grpcInfo {
+		// gRPC plugins declare their capabilities via GetInfo and return
+		// the dry-run summary in the execution report.
+		report.SchemaVersion = int(res.Info.GetSchemaVersion())
+		report.DryRunSupported = res.Info.GetSupportsDryRun()
+		report.Summary = pluginhost.ParseSummary(res.Report)
+		if res.RPC == "GenerateNotes" {
+			report.Output = strings.TrimRight(strings.ReplaceAll(res.Notes, "\r\n", "\n"), "\n")
+		}
+	} else if strings.HasPrefix(strings.TrimSpace(report.Output), "{") {
 		var stdoutObj map[string]interface{}
 		if jsonErr := json.Unmarshal([]byte(report.Output), &stdoutObj); jsonErr == nil {
 			if v, ok := stdoutObj["plugin_schema_version"].(float64); ok && int(v) >= 1 {
@@ -1294,7 +1270,11 @@ func runDryRunPlugin(ctx context.Context, spec plugininstance.PluginSpec, phase 
 		report.Warning = fmt.Sprintf("plugin %q failed in dry-run: %v", report.Name, runErr)
 	} else if !report.DryRunSupported {
 		report.Status = "warning"
-		report.Warning = fmt.Sprintf("plugin %q does not declare dry-run capability (missing plugin_schema_version handshake)", report.Name)
+		if grpcInfo {
+			report.Warning = fmt.Sprintf("plugin %q does not declare dry-run capability (GetInfo supports_dry_run=false)", report.Name)
+		} else {
+			report.Warning = fmt.Sprintf("plugin %q does not declare dry-run capability (missing plugin_schema_version handshake)", report.Name)
+		}
 	}
 
 	return report
@@ -1313,6 +1293,68 @@ func printDryRunPluginReports(reports []DryRunPluginReport) {
 			fmt.Println(report.Output)
 		}
 	}
+}
+
+// pluginArgs returns the plugin args stringified like their SEMREL_PLUGIN_<KEY>
+// env values. Empty values and the host-only protocol switch are dropped.
+func pluginArgs(spec plugininstance.PluginSpec) map[string]string {
+	args := make(map[string]string, len(spec.Config))
+	for k, v := range spec.Config {
+		val := fmt.Sprintf("%v", v)
+		// An empty args entry must not shadow a SEMREL_PLUGIN_* variable that
+		// is already set in the process environment: exec keeps the last
+		// occurrence, so SEMREL_PLUGIN_TOKEN="" would erase a real token.
+		if val == "" || pluginhost.IsProtocolKey(k) {
+			continue
+		}
+		args[k] = val
+	}
+	return args
+}
+
+// pluginProtocol resolves the per-plugin `protocol` arg and the global
+// SEMREL_PLUGIN_PROTOCOL override.
+func pluginProtocol(spec plugininstance.PluginSpec) (pluginhost.Protocol, error) {
+	var value string
+	for k, v := range spec.Config {
+		if pluginhost.IsProtocolKey(k) {
+			value = fmt.Sprintf("%v", v)
+		}
+	}
+	p, err := pluginhost.ResolveProtocol(value, os.Getenv(pluginhost.EnvProtocol))
+	if err != nil {
+		return "", fmt.Errorf("plugin %q: %w", spec.InstanceID(), err)
+	}
+	return p, nil
+}
+
+// runPlugin executes a plugin binary once via the dual-protocol host
+// (ADR-001). Legacy plugins get the environment and stdout/stderr handling
+// they always had (plus SEMREL_PHASE); gRPC plugins receive the same data as
+// a ReleaseContext.
+func runPlugin(ctx context.Context, binPath string, spec plugininstance.PluginSpec, phase string, rel ReleaseSummary, dryRun bool, stdout, stderr io.Writer) (*pluginhost.Result, error) {
+	protocol, err := pluginProtocol(spec)
+	if err != nil {
+		return nil, err
+	}
+	args := pluginArgs(spec)
+	env := os.Environ()
+	env = append(env, releaseContextEnv(rel, dryRun)...)
+	if phase != "" {
+		env = append(env, "SEMREL_PHASE="+phase)
+	}
+	for k, v := range args {
+		env = append(env, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+v)
+	}
+	return pluginhost.Run(ctx, pluginhost.Request{
+		Binary:   binPath,
+		Phase:    phase,
+		Env:      env,
+		Config:   args,
+		Protocol: protocol,
+		Stdout:   stdout,
+		Stderr:   stderr,
+	})
 }
 
 func releaseContextEnv(rel ReleaseSummary, dryRun bool) []string {
