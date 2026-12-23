@@ -61,7 +61,7 @@ Plugins built with the [semrel-api SDK](https://github.com/SemRels/semrel-api)
 fall back to the env protocol otherwise, so they also work with older semrel
 cores.
 
-| Phase | gRPC dispatch (by `GetInfo` categories) |
+| Phase | Preferred gRPC RPC (by `GetInfo` categories) |
 |-------|------------------------------------------|
 | `condition` | `ConditionPlugin.Verify` |
 | analyzer (dry-run) | `AnalyzerPlugin.Analyze` |
@@ -69,8 +69,16 @@ cores.
 | `pre-tag` | `UpdaterPlugin.Update` |
 | `release` | first matching of `PublisherPlugin.Publish`, `ProviderPlugin.CreateRelease`, `HooksPlugin.OnSuccess`, `UpdaterPlugin.Update` |
 
-A gRPC plugin that does not declare the category required by its phase fails
-with an error suggesting `protocol: legacy`. RPC errors and non-empty
+If a plugin does not serve the phase's preferred category, semrel still runs
+it in the phase you configured (just like a legacy plugin): it calls the RPC of
+the first served category in the order `UPDATER`, `GENERATOR`, `PUBLISHER`,
+`PROVIDER`, `HOOKS`, `CONDITION`, `ANALYZER`, with the same `ReleaseContext`
+(`phase` set). For example, a generator such as `generator-changelog-md`
+configured with `phase: pre-tag` gets `GenerateNotes`. Outside the `generator`
+phase the returned notes and `ExecutionReport.output` are printed where legacy
+`stdout` went; in the `generator` phase a non-generator plugin's output becomes
+the changelog, like legacy `stdout`. Only a plugin that serves no category at
+all fails. RPC errors and non-empty
 `error_message` fields fail the plugin; `ExecutionReport.output` is printed
 like legacy `stdout`, and `ExecutionReport.summary_json` feeds the dry-run
 summary. For gRPC plugins the dry-run capabilities come from `GetInfo`

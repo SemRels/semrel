@@ -239,6 +239,64 @@ func TestPluginHostReleaseCategoryDispatch(t *testing.T) {
 	}
 }
 
+func TestPluginHostGeneratorOnlyPluginRunsInPreTag(t *testing.T) {
+	calls := fixtureLog(t)
+	t.Setenv("FIXTURE_CATEGORIES", "generator")
+	changelog := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	spec := plugininstance.PluginSpec{
+		Path:   buildHostFixture(t, "sdkplugin"),
+		Config: map[string]interface{}{"write_file": changelog},
+	}
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = makePluginRunnerForPhase(false, hostTestSummary(), "pre-tag")(context.Background(), spec)
+	})
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if b, err := os.ReadFile(changelog); err != nil || string(b) != "\n## grpc notes for v1.2.0\n\n" {
+		t.Fatalf("CHANGELOG.md = %q, %v", b, err)
+	}
+	if out != "\n## grpc notes for v1.2.0\n\ngrpc output from GenerateNotes\n" {
+		t.Fatalf("stdout = %q", out)
+	}
+	if got := calls(); len(got) != 1 || got[0] != "grpc GenerateNotes phase=pre-tag dry_run=false" {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestPluginHostHooksOnlyPluginRunsInCondition(t *testing.T) {
+	calls := fixtureLog(t)
+	t.Setenv("FIXTURE_CATEGORIES", "hooks")
+	spec := plugininstance.PluginSpec{Path: buildHostFixture(t, "sdkplugin")}
+	var runErr error
+	out := captureStdout(t, func() {
+		runErr = makePluginRunnerForPhase(false, ReleaseSummary{}, "condition")(context.Background(), spec)
+	})
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if out != "grpc output from OnSuccess\n" {
+		t.Fatalf("stdout = %q", out)
+	}
+	if got := calls(); len(got) != 1 || got[0] != "grpc OnSuccess phase=condition dry_run=false" {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestPluginHostFallbackInGeneratorPhaseUsesOutputAsChangelog(t *testing.T) {
+	fixtureLog(t)
+	t.Setenv("FIXTURE_CATEGORIES", "updater")
+	spec := plugininstance.PluginSpec{Path: buildHostFixture(t, "sdkplugin")}
+	notes, err := runGeneratorPlugin(context.Background(), spec, hostTestSummary())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes != "grpc output from UpdateFiles" {
+		t.Fatalf("notes = %q", notes)
+	}
+}
+
 func TestPluginHostGeneratorNotesBecomeChangelog(t *testing.T) {
 	fixtureLog(t)
 	t.Setenv("FIXTURE_CATEGORIES", "generator")
@@ -289,6 +347,14 @@ func TestPluginHostDryRunReportFromGRPC(t *testing.T) {
 		fixtureLog(t)
 		report := runDryRunPlugin(context.Background(), plugininstance.PluginSpec{Path: sdkBin}, "release", hostTestSummary(), "json")
 		if report.Status != "ok" || report.Output != "grpc output from Publish" || report.Summary["rpc"] != "Publish" {
+			t.Fatalf("report = %+v", report)
+		}
+	})
+	t.Run("generator-only in pre-tag", func(t *testing.T) {
+		fixtureLog(t)
+		t.Setenv("FIXTURE_CATEGORIES", "generator")
+		report := runDryRunPlugin(context.Background(), plugininstance.PluginSpec{Path: sdkBin}, "pre-tag", hostTestSummary(), "json")
+		if report.Status != "ok" || report.Output != "\n## grpc notes for v1.2.0\n\ngrpc output from GenerateNotes" || report.Summary["rpc"] != "GenerateNotes" {
 			t.Fatalf("report = %+v", report)
 		}
 	})

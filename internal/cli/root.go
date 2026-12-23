@@ -1167,8 +1167,9 @@ func runGeneratorPlugin(ctx context.Context, spec plugininstance.PluginSpec, rel
 	if err != nil {
 		return "", err
 	}
-	if res.Protocol == pluginhost.ProtocolGRPC {
+	if res.Protocol == pluginhost.ProtocolGRPC && res.RPC == "GenerateNotes" {
 		// gRPC generators return the notes; their report output is diagnostic.
+		// Other RPCs (category fallback) behave like legacy: stdout is the changelog.
 		if out := buf.String(); out != "" {
 			_, _ = io.WriteString(os.Stderr, out)
 		}
@@ -1245,7 +1246,7 @@ func runDryRunPlugin(ctx context.Context, spec plugininstance.PluginSpec, phase 
 		report.SchemaVersion = int(res.Info.GetSchemaVersion())
 		report.DryRunSupported = res.Info.GetSupportsDryRun()
 		report.Summary = pluginhost.ParseSummary(res.Report)
-		if res.RPC == "GenerateNotes" {
+		if res.RPC == "GenerateNotes" && phase == "generator" {
 			report.Output = strings.TrimRight(strings.ReplaceAll(res.Notes, "\r\n", "\n"), "\n")
 		}
 	} else if strings.HasPrefix(strings.TrimSpace(report.Output), "{") {

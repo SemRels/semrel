@@ -281,6 +281,13 @@ func TestReleaseCategoryDispatch(t *testing.T) {
 		{"updater", "", "UpdateFiles"},
 		{"publisher,updater", PhasePreTag, "UpdateFiles"},
 		{"analyzer", PhaseAnalyzer, "AnalyzeCommits"},
+		// Fallback when the phase's preferred category is not served.
+		{"hooks", PhaseCondition, "OnSuccess"},
+		{"condition", PhaseRelease, "VerifyConditions"},
+		{"publisher", PhasePreTag, "Publish"},
+		{"analyzer,condition", PhaseGenerator, "VerifyConditions"},
+		{"condition,generator,updater", PhaseAnalyzer, "UpdateFiles"},
+		{"generator,provider", PhaseRelease, "CreateRelease"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.categories+"/"+tt.phase, func(t *testing.T) {
@@ -300,9 +307,33 @@ func TestReleaseCategoryDispatch(t *testing.T) {
 	}
 }
 
-func TestMissingCategoryIsAnError(t *testing.T) {
-	r := newRun(t, "sdkplugin", PhaseRelease, "FIXTURE_CATEGORIES=condition")
-	if _, err := r.exec(t); err == nil || !strings.Contains(err.Error(), `serves condition, none of which handles phase "release"`) {
+func TestGeneratorOnlyPluginInPreTagWritesFile(t *testing.T) {
+	changelog := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	r := newRun(t, "sdkplugin", PhasePreTag, "FIXTURE_CATEGORIES=generator", "SEMREL_TAG_NAME=v1.2.0")
+	r.req.Config = map[string]string{"write_file": changelog}
+	res, err := r.exec(t)
+	if err != nil {
+		t.Fatalf("Run: %v (stderr %q)", err, r.stderr.String())
+	}
+	if res.RPC != "GenerateNotes" {
+		t.Fatalf("rpc = %q", res.RPC)
+	}
+	notes := "\n## grpc notes for v1.2.0\n\n"
+	if b, err := os.ReadFile(changelog); err != nil || string(b) != notes {
+		t.Fatalf("CHANGELOG.md = %q, %v", b, err)
+	}
+	// Outside the generator phase the notes are forwarded like legacy stdout.
+	if got := r.stdout.String(); got != notes+"grpc output from GenerateNotes\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+	if calls := r.calls(t); len(calls) != 1 || calls[0] != "grpc GenerateNotes phase=pre-tag dry_run=false" {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+func TestNoCategoryIsAnError(t *testing.T) {
+	r := newRun(t, "sdkplugin", PhaseRelease, "FIXTURE_CATEGORIES=none")
+	if _, err := r.exec(t); err == nil || !strings.Contains(err.Error(), `serves no categories, so no RPC can run for phase "release"`) {
 		t.Fatalf("err = %v", err)
 	}
 	if calls := r.calls(t); len(calls) != 0 {

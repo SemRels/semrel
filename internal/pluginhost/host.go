@@ -304,7 +304,7 @@ func dispatch(ctx context.Context, client *goplugin.Client, req Request) (*Resul
 	}
 	cat, ok := phaseCategory(phase, info.GetCategories())
 	if !ok {
-		return res, fmt.Errorf("plugin %q serves %s, none of which handles phase %q (set protocol: legacy to use its env protocol)",
+		return res, fmt.Errorf("plugin %q serves %s, so no RPC can run for phase %q (set protocol: legacy to use its env protocol)",
 			info.GetName(), categoryNames(info.GetCategories()), phase)
 	}
 	rc := BuildContext(req.Env, req.Config, phase)
@@ -358,6 +358,11 @@ func dispatch(ctx context.Context, client *goplugin.Client, req Request) (*Resul
 		return res, rpcError(res.RPC, err)
 	}
 	res.Report = report
+	if res.Notes != "" && phase != PhaseGenerator {
+		// Outside the generator phase the notes are plain output, exactly
+		// what a legacy generator would have printed on stdout.
+		_, _ = io.WriteString(req.Stdout, res.Notes)
+	}
 	if out := report.GetOutput(); out != "" {
 		_, _ = io.WriteString(req.Stdout, out)
 	}
@@ -393,7 +398,22 @@ var releaseOrder = []semrelv1.PluginCategory{
 	semrelv1.PluginCategory_PLUGIN_CATEGORY_UPDATER,
 }
 
-// phaseCategory picks the category (and thus the RPC) used for a phase.
+// fallbackOrder is used when a plugin serves none of the phase's preferred
+// categories: like a legacy plugin, it still runs in whatever phase the user
+// configured it for.
+var fallbackOrder = []semrelv1.PluginCategory{
+	semrelv1.PluginCategory_PLUGIN_CATEGORY_UPDATER,
+	semrelv1.PluginCategory_PLUGIN_CATEGORY_GENERATOR,
+	semrelv1.PluginCategory_PLUGIN_CATEGORY_PUBLISHER,
+	semrelv1.PluginCategory_PLUGIN_CATEGORY_PROVIDER,
+	semrelv1.PluginCategory_PLUGIN_CATEGORY_HOOKS,
+	semrelv1.PluginCategory_PLUGIN_CATEGORY_CONDITION,
+	semrelv1.PluginCategory_PLUGIN_CATEGORY_ANALYZER,
+}
+
+// phaseCategory picks the category (and thus the RPC) used for a phase: the
+// phase's preferred category if served, otherwise the first served category
+// in fallbackOrder. It fails only if the plugin serves no known category.
 func phaseCategory(phase string, cats []semrelv1.PluginCategory) (semrelv1.PluginCategory, bool) {
 	var want []semrelv1.PluginCategory
 	switch phase {
@@ -408,6 +428,7 @@ func phaseCategory(phase string, cats []semrelv1.PluginCategory) (semrelv1.Plugi
 	default:
 		want = releaseOrder
 	}
+	want = append(append([]semrelv1.PluginCategory{}, want...), fallbackOrder...)
 	for _, c := range want {
 		for _, have := range cats {
 			if have == c {

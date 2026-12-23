@@ -7,7 +7,9 @@
 //
 // FIXTURE_CATEGORIES (comma list) selects the served categories, FIXTURE_LOG
 // receives one line per execution and FIXTURE_CTX_DUMP the release context
-// the plugin saw (gRPC request or legacy env), as protojson.
+// the plugin saw (gRPC request or legacy env), as protojson. FIXTURE_CATEGORIES
+// "none" serves no category. The plugin arg write_file makes GenerateNotes
+// append its notes to that file (like a CHANGELOG.md generator).
 package main
 
 import (
@@ -115,7 +117,16 @@ func (server) GenerateNotes(_ context.Context, r *semrelv1.GenerateNotesRequest)
 	if fail != "" {
 		return nil, errors.New(fail)
 	}
-	return &semrelv1.GenerateNotesResponse{Report: rep, Notes: "\n## grpc notes for " + r.GetCtx().GetTagName() + "\n\n"}, nil
+	notes := "\n## grpc notes for " + r.GetCtx().GetTagName() + "\n\n"
+	if path := r.GetCtx().GetConfig()["write_file"]; path != "" {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		_, _ = f.WriteString(notes)
+		_ = f.Close()
+	}
+	return &semrelv1.GenerateNotesResponse{Report: rep, Notes: notes}, nil
 }
 
 func (server) UpdateFiles(_ context.Context, r *semrelv1.UpdateFilesRequest) (*semrelv1.UpdateFilesResponse, error) {

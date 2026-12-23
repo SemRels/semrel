@@ -147,15 +147,26 @@ breaks.
 
 ### Host dispatch
 
-`MetadataPlugin.GetInfo` is called first; its `categories` select the RPC:
+`MetadataPlugin.GetInfo` is called first; its `categories` select the RPC.
+The phase's preferred RPC is used when served:
 
-| Phase | RPC |
+| Phase | Preferred RPC |
 |-------|-----|
 | `condition` | `ConditionPlugin.Verify` |
 | analyzer (dry-run) | `AnalyzerPlugin.Analyze` |
 | `generator` | `GeneratorPlugin.GenerateNotes` (notes become the changelog) |
 | `pre-tag` | `UpdaterPlugin.Update` |
 | `release` | first of `PublisherPlugin.Publish`, `ProviderPlugin.CreateRelease`, `HooksPlugin.OnSuccess`, `UpdaterPlugin.Update` |
+
+Dispatch never fails only because a plugin's category does not match the
+phase, since users configure the phase (e.g. `generator-changelog-md` with
+`phase: pre-tag` to write `CHANGELOG.md`). Otherwise the host calls the RPC of
+the first served category in the fixed order `UPDATER` → `GENERATOR` →
+`PUBLISHER` → `PROVIDER` → `HOOKS` → `CONDITION` → `ANALYZER`, with the same
+`ReleaseContext` (`phase` set). Outside the `generator` phase, `GenerateNotes`
+notes and `ExecutionReport.output` are forwarded where legacy `stdout` went; in
+the `generator` phase a fallback RPC's output becomes the changelog, exactly
+like legacy `stdout`. Only a plugin that serves no category is an error.
 
 The `ReleaseContext` is built from the same data as the legacy environment, so
 both protocols see identical values. `ExecutionReport.output` is written where
@@ -186,8 +197,6 @@ legacy `stdout` went; `summary_json` feeds the dry-run summary; a non-empty
 
 ### Known limitations
 
-- A gRPC plugin that lacks the category for its phase fails with a hint to use
-  `protocol: legacy`; `pre-tag` accepts only `UPDATER`.
 - The `release-pr` provider call still uses the legacy protocol only.
 - Plugin `stdout`/`stderr` written outside RPC results is forwarded on a
   best-effort basis (go-plugin streams it asynchronously); important output
