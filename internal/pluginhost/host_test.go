@@ -288,6 +288,28 @@ func TestGeneratorOnlyPluginInPreTagWritesFile(t *testing.T) {
 	}
 }
 
+func TestGeneratorOutsideGeneratorPhasePrintsNotesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, echo, want string
+	}{
+		{"report echoes notes", "true", "## v0.2.0\n- fix squash bug\n"},
+		{"distinct report", "false", "## v0.2.0\n- fix squash bug\ngrpc output from GenerateNotes\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRun(t, "sdkplugin", PhasePreTag, "FIXTURE_CATEGORIES=generator")
+			r.req.Context = &semrelv1.ReleaseContext{Config: map[string]string{
+				"notes": "## v0.2.0\n- fix squash bug", "echo_notes": tc.echo,
+			}}
+			if _, err := r.exec(t); err != nil {
+				t.Fatalf("Run: %v (stderr %q)", err, r.stderr.String())
+			}
+			if got := r.stdout.String(); got != tc.want {
+				t.Fatalf("stdout = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNoCategoryIsAnError(t *testing.T) {
 	r := newRun(t, "sdkplugin", PhaseRelease, "FIXTURE_CATEGORIES=none")
 	if _, err := r.exec(t); err == nil || !strings.Contains(err.Error(), `serves no categories, so no RPC can run for phase "release"`) {

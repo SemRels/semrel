@@ -403,15 +403,25 @@ func (p *Plugin) Call(ctx context.Context, phase string, rc *semrelv1.ReleaseCon
 	res.Report = report
 	if res.Notes != "" && phase != PhaseGenerator {
 		// Outside the generator phase the notes are plain output.
-		_, _ = io.WriteString(stdout, res.Notes)
+		writeChunk(stdout, res.Notes)
 	}
-	if out := report.GetOutput(); out != "" {
-		_, _ = io.WriteString(stdout, out)
+	// Generators commonly echo the notes in report.output; print them once.
+	if out := report.GetOutput(); out != "" && strings.TrimSpace(out) != strings.TrimSpace(res.Notes) {
+		writeChunk(stdout, out)
 	}
 	if msg != "" {
 		return res, &Error{RPC: res.RPC, Message: msg}
 	}
 	return res, nil
+}
+
+// writeChunk writes s and terminates it with a newline so consecutive chunks
+// never run together.
+func writeChunk(w io.Writer, s string) {
+	if !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	_, _ = io.WriteString(w, s)
 }
 
 // IsUnimplemented reports whether err is a gRPC Unimplemented status, i.e.

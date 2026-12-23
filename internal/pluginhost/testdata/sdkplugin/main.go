@@ -10,7 +10,8 @@
 // RPC as protojson and FIXTURE_ENV_DUMP the process environment.
 // FIXTURE_CATEGORIES "none" serves no category. The plugin arg write_file
 // makes GenerateNotes append its notes to that file (like a CHANGELOG.md
-// generator). The provider implements stateful release-PR operations: the
+// generator); the args notes and echo_notes=true override the notes and copy
+// them into report.output. The provider implements stateful release-PR operations: the
 // plugin arg state_dir stores the open request and the last requests. Every
 // RPC writes the release version to the plugin arg version_file, if set.
 package main
@@ -120,6 +121,12 @@ func (server) GenerateNotes(_ context.Context, r *semrelv1.GenerateNotesRequest)
 		return nil, errors.New(fail)
 	}
 	notes := "\n## grpc notes for " + r.GetCtx().GetTagName() + "\n\n"
+	if n, ok := r.GetCtx().GetConfig()["notes"]; ok {
+		notes = n
+	}
+	if r.GetCtx().GetConfig()["echo_notes"] == "true" {
+		rep.Output = notes
+	}
 	if path := r.GetCtx().GetConfig()["write_file"]; path != "" {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
