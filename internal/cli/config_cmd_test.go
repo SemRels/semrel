@@ -172,6 +172,23 @@ func TestRunConfigSetBuildMetadata(t *testing.T) {
 	}
 }
 
+func TestRunConfigSetBuildMetadataTemplate(t *testing.T) {
+	t.Setenv("SEMREL_TEST_CONFIG_METADATA", "0.84.1")
+	path := writeTestConfig(t, t.TempDir(), "branches:\n  - name: main\n")
+	value := `{{ env "SEMREL_TEST_CONFIG_METADATA" }}`
+	if err := runConfigSet(path, "buildMetadata", value); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(raw), "SEMREL_TEST_CONFIG_METADATA") {
+		t.Fatalf("template not preserved: %s, err=%v", raw, err)
+	}
+	cfg, err := config.LoadConfig(path)
+	if err != nil || cfg.BuildMetadata == nil || *cfg.BuildMetadata != "0.84.1" {
+		t.Fatalf("resolved config = %+v, err=%v", cfg, err)
+	}
+}
+
 func TestDefaultConfig_UsesDefaultTagPrefix(t *testing.T) {
 	cfg := defaultConfig()
 

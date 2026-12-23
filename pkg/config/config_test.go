@@ -137,7 +137,7 @@ func TestLoadConfigBuildMetadata(t *testing.T) {
 	}{
 		{"config.yaml", "branches:\n  - name: main\nbuildMetadata: '{{ env \"SEMREL_TEST_PRODUCT_VERSION\" }}'\n"},
 		{"config.toml", "build_metadata = \"${env.SEMREL_TEST_PRODUCT_VERSION}\"\n[[branches]]\nname = \"main\"\n"},
-		{"config.json", `{"branches":[{"name":"main"}],"buildMetadata":"0.84.1"}`},
+		{"config.json", `{"branches":[{"name":"main"}],"build_metadata":"0.84.1"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,6 +148,24 @@ func TestLoadConfigBuildMetadata(t *testing.T) {
 			}
 			if cfg.BuildMetadata == nil || *cfg.BuildMetadata != "0.84.1" {
 				t.Fatalf("BuildMetadata = %v, want 0.84.1", cfg.BuildMetadata)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRejectsNullBuildMetadata(t *testing.T) {
+	t.Setenv("SEMREL_TEST_EMPTY_METADATA", "")
+	if err := os.Unsetenv("SEMREL_TEST_EMPTY_METADATA"); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"config.yaml": "branches:\n  - name: main\nbuildMetadata: {{ env \"SEMREL_TEST_EMPTY_METADATA\" }}\n",
+		"config.json": `{"branches":[{"name":"main"}],"build_metadata":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfigFile(t, t.TempDir(), name, body)
+			if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "must not be null or empty") {
+				t.Fatalf("expected metadata error, got %v", err)
 			}
 		})
 	}

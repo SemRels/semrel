@@ -38,6 +38,11 @@
       "description": "Optional SemVer build metadata appended to release versions. May use configuration environment templates; resolved values must contain non-empty dot-separated ASCII alphanumeric or hyphen identifiers. Workspace releases are not yet supported.",
       "examples": ["0.84.1", "{{ env \"PRODUCT_VERSION\" }}"]
     },
+    "build_metadata": {
+      "type": "string",
+      "description": "JSON form of buildMetadata.",
+      "examples": ["0.84.1"]
+    },
     "rules": {
       "type": "array",
       "description": "Mapping of conventional commit types (and optionally scopes) to semver bump levels. Overrides the built-in defaults.",

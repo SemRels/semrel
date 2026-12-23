@@ -38,7 +38,7 @@ type Config struct {
 	// TagPrefix is the prefix prepended to release tags. A nil value uses the
 	// default "v"; a non-nil empty value intentionally disables the prefix.
 	TagPrefix       *string        `yaml:"tagPrefix,omitempty" toml:"tag_prefix" json:"tag_prefix,omitempty"`
-	BuildMetadata   *string        `yaml:"buildMetadata,omitempty" toml:"build_metadata" json:"buildMetadata,omitempty"`
+	BuildMetadata   *string        `yaml:"buildMetadata,omitempty" toml:"build_metadata" json:"build_metadata,omitempty"`
 	Rules           []ReleaseRule  `yaml:"rules" toml:"rules" json:"rules"`
 	Plugins         []PluginConfig `yaml:"plugins,omitempty" toml:"plugins" json:"plugins,omitempty"`
 	VersionCeiling  string         `yaml:"version_ceiling,omitempty" toml:"version_ceiling" json:"version_ceiling,omitempty"`
@@ -363,6 +363,19 @@ func expandTemplates(data []byte) ([]byte, error) {
 	return expanded.Bytes(), nil
 }
 
+// ExpandConfigValue resolves the same environment substitutions as a config file.
+func ExpandConfigValue(value string) (string, error) {
+	data, err := expandEnvVars([]byte(value))
+	if err != nil {
+		return "", err
+	}
+	data, err = expandTemplates(data)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
 // LoadConfig loads configuration from the given file path.
 // Issue: https://github.com/SemRels/semrel/issues/4
 //
@@ -406,9 +419,39 @@ func parseConfigFile(path string) (*Config, error) {
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			return nil, fmt.Errorf("parsing JSON config %s: %w", path, err)
 		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return nil, fmt.Errorf("parsing JSON config %s: %w", path, err)
+		}
+		if raw, ok := fields["buildMetadata"]; ok {
+			if _, duplicate := fields["build_metadata"]; duplicate {
+				return nil, fmt.Errorf("config %s: use only build_metadata in JSON", path)
+			}
+			if err := json.Unmarshal(raw, &cfg.BuildMetadata); err != nil {
+				return nil, fmt.Errorf("parsing JSON buildMetadata in %s: %w", path, err)
+			}
+			if string(raw) == "null" {
+				return nil, fmt.Errorf("config %s: buildMetadata must not be null or empty", path)
+			}
+		}
+		if raw, ok := fields["build_metadata"]; ok && string(raw) == "null" {
+			return nil, fmt.Errorf("config %s: build_metadata must not be null or empty", path)
+		}
 	default:
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			return nil, fmt.Errorf("parsing YAML config %s: %w", path, err)
+		}
+		var node yaml.Node
+		if err := yaml.Unmarshal(data, &node); err != nil {
+			return nil, fmt.Errorf("parsing YAML config %s: %w", path, err)
+		}
+		if len(node.Content) > 0 && node.Content[0].Kind == yaml.MappingNode {
+			fields := node.Content[0].Content
+			for i := 0; i+1 < len(fields); i += 2 {
+				if fields[i].Value == "buildMetadata" && fields[i+1].Tag == "!!null" {
+					return nil, fmt.Errorf("config %s: buildMetadata must not be null or empty", path)
+				}
+			}
 		}
 	}
 	return &cfg, nil

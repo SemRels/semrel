@@ -41,9 +41,13 @@ The example uses semrel's existing config template support to inject the product
 
 When `buildMetadata` is absent, semrel will keep the current tag behavior. Existing `tagPrefix` configurations will remain supported; this proposal does not deprecate the option. Because build metadata is already part of SemVer, tag discovery can continue parsing the version after `tagPrefix` and comparing versions according to SemVer precedence. The configured metadata should be validated as a non-empty, valid SemVer build-metadata value.
 
-We also propose supporting `buildMetadata` in workspace releases and exposing the canonical version, including `+metadata`, to plugins and outputs. A workspace should be able to use inherited configuration and package-specific values; precedence, explicit disabling, and independent versus lockstep behavior need review before implementation.
+For this draft, support is limited to standalone releases without plugins. Workspace releases and configured plugins fail explicitly when `buildMetadata` is present. Release outputs contain the full tagged version. Metadata is resolved and validated at config load time, including non-release commands.
 
-The initial draft implementation supports standalone releases only and rejects workspace releases that configure `buildMetadata`. Workspace support remains part of the proposal, pending those decisions.
+Local tags with the same SemVer precedence as the proposed tag prevent a new tag even if their metadata differs. Among reachable equal-precedence tags, discovery prefers the tag on a descendant commit; tags on the same commit use lexicographic order. Incomparable commits cause an error. Users must fetch tags before releasing.
+
+## Open questions
+
+Workspace inheritance, package-specific values, explicit disabling, and independent versus lockstep behavior need review before workspace support is implemented. The plugin contract also needs review before plugins can safely consume build metadata: some require metadata-free versions, while container references require valid tags.
 
 Container publishers need a valid tag representation separate from the canonical SemVer and Git tag. A reviewer suggested replacing `+` with `-`. The existing [Docker publisher](https://github.com/SemRels/publisher-docker/blob/main/internal/plugin/publisher.go) already replaces `+` with `_`; changing that default would affect existing behavior. Docker's [tag grammar](https://github.com/distribution/reference/blob/main/regexp.go) permits `_` and `-`, but not `+`.
 
@@ -54,8 +58,8 @@ The requester suggested configurable Docker tag templates, similar to GoReleaser
 - Users can include a CI-provided product version in tags as SemVer build metadata.
 - Existing configurations and tag naming remain unchanged unless `buildMetadata` is set.
 - `tagPrefix` continues to control the prefix, including the empty prefix needed for the requester's exact examples.
-- Tags differing only in build metadata have equal SemVer precedence. The implementation must avoid implying that metadata changes release ordering and should define deterministic behavior for ties.
-- The requester currently only needs the Git tag; exposing the canonical version to plugins extends the proposal beyond that use case.
+- Tags differing only in build metadata have equal SemVer precedence and cannot be created as distinct releases by this draft.
+- Plugins are blocked when metadata is configured until compatible version representations and migration have been designed.
 - Docker image tags cannot contain `+`. With `-` substitution, `1.2.3+build` becomes `1.2.3-build`, which a SemVer consumer reads as a prerelease. Substitution can also produce collisions with existing prerelease tags. Container and Helm OCI conventions, versioning tools, and backwards compatibility must be considered separately.
 - Docker tags need not follow SemVer; consumers such as [Renovate](https://docs.renovatebot.com/modules/versioning/docker/) may interpret them with Docker-specific rules. Configurable tag templates could accommodate different project conventions, subject to publisher validation and compatibility decisions.
 - Workspace behavior needs to cover inherited and per-package configuration and both independent and lockstep releases.

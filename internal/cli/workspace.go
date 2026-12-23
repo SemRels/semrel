@@ -156,6 +156,18 @@ func runWorkspaceRelease(ctx context.Context, rootConfigFile, outputFormat strin
 	if err != nil {
 		return err
 	}
+	if rootCfg.BuildMetadata != nil {
+		return fmt.Errorf("buildMetadata is not yet supported for workspace releases")
+	}
+	for _, pkg := range pkgs {
+		cfg, err := loadReleaseConfig(pkg.context(ctx), pkg.ConfigFile)
+		if err != nil {
+			return fmt.Errorf("loading config for workspace package %s: %w", pkg.Path, err)
+		}
+		if cfg.BuildMetadata != nil {
+			return fmt.Errorf("buildMetadata is not yet supported for workspace releases (package %s)", pkg.Path)
+		}
+	}
 	if len(pkgs) == 0 {
 		fmt.Println("no workspace packages found — check workspace.packages or workspace.pattern in .semrel.yaml")
 		return nil

@@ -609,8 +609,18 @@ func runConfigSet(configFile, key, value string) error {
 		return err
 	}
 
+	if key == "buildMetadata" || key == "build_metadata" {
+		resolved, err := config.ExpandConfigValue(value)
+		if err != nil {
+			return fmt.Errorf("expanding buildMetadata: %w", err)
+		}
+		cfg.BuildMetadata = &resolved
+	}
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("resulting config would be invalid: %w", err)
+	}
+	if key == "buildMetadata" || key == "build_metadata" {
+		cfg.BuildMetadata = &value
 	}
 
 	raw, err := yaml.Marshal(cfg)

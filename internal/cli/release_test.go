@@ -554,22 +554,11 @@ func TestRunReleaseBuildMetadata(t *testing.T) {
 	runReleaseGit(t, repoDir, "tag", "1.1.0+0.84.0")
 	commitReleaseFile(t, repoDir, "README.md", "new\n", "fix: update")
 	t.Setenv("SEMREL_TEST_PRODUCT_VERSION", "0.84.1")
-	pluginDir := t.TempDir()
-	marker := filepath.Join(pluginDir, "version")
-	pluginPath := filepath.Join(pluginDir, "test-plugin")
-	script := "#!/bin/sh\necho 'plugin_schema_version=1' >&2\n" +
-		"if [ \"$SEMREL_DRY_RUN\" != true ]; then printf '%s\\n%s\\n' \"$SEMREL_VERSION\" \"$SEMREL_TAG_NAME\" > '" + marker + "'; fi\n"
-	if err := os.WriteFile(pluginPath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	writeReleaseConfig(t, repoDir, `schemaVersion: 1
 branches:
   - name: main
 tagPrefix: ""
 buildMetadata: '{{ env "SEMREL_TEST_PRODUCT_VERSION" }}'
-plugins:
-  - path: `+pluginPath+`
-    phase: pre-tag
 `)
 	withWorkingDir(t, repoDir)
 	run := func(dry bool) ReleaseSummary {
@@ -587,18 +576,9 @@ plugins:
 		if summary.CurrentVersion != "1.1.0+0.84.0" || summary.NextVersion != "1.1.1+0.84.1" || summary.Commits != 1 {
 			t.Fatalf("dry=%v: unexpected summary %+v", dry, summary)
 		}
-		env := releaseContextEnv(summary, dry)
-		if !containsReleaseEnv(env, "SEMREL_VERSION=1.1.1+0.84.1") ||
-			!containsReleaseEnv(env, "SEMREL_TAG_NAME=1.1.1+0.84.1") {
-			t.Fatalf("dry=%v: metadata missing from plugin environment", dry)
-		}
 	}
 	if got := runReleaseGit(t, repoDir, "tag", "--list", "1.1.1+0.84.1"); got != "1.1.1+0.84.1" {
 		t.Fatalf("tag = %q", got)
-	}
-	pluginOutput, err := os.ReadFile(marker)
-	if err != nil || string(pluginOutput) != "1.1.1+0.84.1\n1.1.1+0.84.1\n" {
-		t.Fatalf("plugin metadata = %q, err=%v", pluginOutput, err)
 	}
 	commitReleaseFile(t, repoDir, "README.md", "next\n", "feat: next")
 	t.Setenv("SEMREL_TEST_PRODUCT_VERSION", "0.85.0")
@@ -606,15 +586,6 @@ plugins:
 	if summary.CurrentVersion != "1.1.1+0.84.1" || summary.NextVersion != "1.2.0+0.85.0" {
 		t.Fatalf("subsequent release: %+v", summary)
 	}
-}
-
-func containsReleaseEnv(env []string, want string) bool {
-	for _, value := range env {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func TestRunReleaseBuildMetadataCeilingAndOverride(t *testing.T) {
@@ -649,7 +620,7 @@ func TestRunReleaseBuildMetadataRejectsWorkspace(t *testing.T) {
 	for _, tt := range []struct {
 		name, root, pkg string
 	}{
-		{"standalone package", "buildMetadata: \"build.7\"\n", ""},
+		{"workspace package", "buildMetadata: \"build.7\"\n", ""},
 		{"inherited root", "buildMetadata: \"build.7\"\n", "branches:\n  - name: main\n"},
 		{"package override", "", "buildMetadata: \"build.7\"\n"},
 	} {
@@ -671,6 +642,61 @@ func TestRunReleaseBuildMetadataRejectsWorkspace(t *testing.T) {
 				t.Fatalf("expected workspace error, got %v", err)
 			}
 		})
+	}
+}
+
+func TestWorkspaceReleaseRejectsBuildMetadata(t *testing.T) {
+	dir := initReleaseRepo(t)
+	commitReleaseFile(t, dir, "pkg/a", "a", "feat: initial")
+	withWorkingDir(t, dir)
+	for _, strategy := range []string{"independent", "lockstep"} {
+		for _, location := range []string{"root", "package"} {
+			t.Run(strategy+"/"+location, func(t *testing.T) {
+				root := "schemaVersion: 1\nbranches:\n  - name: main\nworkspace:\n  strategy: " + strategy + "\n  packages:\n    - path: pkg\n"
+				pkg := filepath.Join(dir, "pkg", ".semrel.yaml")
+				if location == "root" {
+					root += "buildMetadata: build.1\n"
+					if err := os.Remove(pkg); err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(pkg, []byte("buildMetadata: build.1\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				writeReleaseConfig(t, dir, root)
+				err := runWorkspaceRelease(context.Background(), ".semrel.yaml", "json", true, false, false)
+				if err == nil || !strings.Contains(err.Error(), "not yet supported for workspace") {
+					t.Fatalf("expected workspace error, got %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestRunReleaseBuildMetadataRejectsPlugins(t *testing.T) {
+	dir := initReleaseRepo(t)
+	writeReleaseConfig(t, dir, "schemaVersion: 1\nbranches:\n  - name: main\nbuildMetadata: build.1\nplugins:\n  - path: /nonexistent\n")
+	withWorkingDir(t, dir)
+	err := runRelease(context.Background(), false, ".semrel.yaml", false, false, false, "json", false, "", "", "")
+	if err == nil || !strings.Contains(err.Error(), "not yet supported with plugins") {
+		t.Fatalf("expected plugin compatibility error, got %v", err)
+	}
+}
+
+func TestRunReleaseRejectsEquivalentUnreachableTag(t *testing.T) {
+	dir := initReleaseRepo(t)
+	commitReleaseFile(t, dir, "a", "first", "feat: initial")
+	runReleaseGit(t, dir, "tag", "v1.0.0")
+	commitReleaseFile(t, dir, "a", "second", "fix: update")
+	runReleaseGit(t, dir, "tag", "v1.0.1+old")
+	runReleaseGit(t, dir, "checkout", "v1.0.0")
+	runReleaseGit(t, dir, "branch", "-f", "main")
+	runReleaseGit(t, dir, "checkout", "main")
+	commitReleaseFile(t, dir, "a", "other", "fix: update again")
+	writeReleaseConfig(t, dir, "schemaVersion: 1\nbranches:\n  - name: main\nbuildMetadata: new\n")
+	withWorkingDir(t, dir)
+	err := runRelease(context.Background(), false, ".semrel.yaml", false, false, false, "json", false, "", "", "")
+	if err == nil || !strings.Contains(err.Error(), "same SemVer precedence") {
+		t.Fatalf("expected equivalent-tag error, got %v", err)
 	}
 }
 

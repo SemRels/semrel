@@ -428,6 +428,9 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 	if cfg.BuildMetadata != nil && (packagePathFrom(ctx) != "" || inheritedConfigFrom(ctx) != nil) {
 		return fmt.Errorf("buildMetadata is not yet supported for workspace releases")
 	}
+	if cfg.BuildMetadata != nil && len(cfg.Plugins) > 0 {
+		return fmt.Errorf("buildMetadata is not yet supported with plugins; plugin version compatibility requires review")
+	}
 	tagPrefix := cfg.TagPrefixValue()
 
 	// 1a. Warn if config schema is outdated.
@@ -641,7 +644,7 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 		if parseErr != nil {
 			return fmt.Errorf("--next-version %q is not a valid semver: %w", nextVersionOverride, parseErr)
 		}
-		if cfg.BuildMetadata != nil && strings.Contains(nextVersionOverride, "+") {
+		if cfg.BuildMetadata != nil && (overrideVer.Metadata != "" || strings.HasSuffix(nextVersionOverride, "+")) {
 			return fmt.Errorf("--next-version must not include build metadata when buildMetadata is configured")
 		}
 		nextVer = overrideVer
@@ -819,6 +822,16 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 		// If the user edited the tag, update nextTag only (nextVer not used after this point).
 		if confirmed != nextTag {
 			nextTag = confirmed
+		}
+	}
+
+	if cfg.BuildMetadata != nil {
+		existing, err := repo.EquivalentTag(ctx, tagPrefix, nextTag)
+		if err != nil {
+			return fmt.Errorf("checking equivalent release tags: %w", err)
+		}
+		if existing != "" {
+			return fmt.Errorf("cannot create tag %s: tag %s has the same SemVer precedence", nextTag, existing)
 		}
 	}
 

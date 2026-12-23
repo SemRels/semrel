@@ -189,13 +189,15 @@ buildMetadata: '{{ env "PRODUCT_VERSION" }}'
 
 Resolved metadata must contain non-empty dot-separated identifiers made of
 ASCII letters, digits, or hyphens. When omitted, release behavior is unchanged.
-Metadata is included in release versions passed to plugins and outputs, but
-does not affect SemVer precedence. If `--next-version` already contains build
-metadata, it cannot be combined with `buildMetadata`. Workspace releases with
-this option are not yet supported. Container tags may require plugin-specific
-encoding because they cannot contain `+`.
+Metadata is included in release tags and outputs, but does not affect SemVer
+precedence. If `--next-version` already contains build metadata, it cannot be
+combined with `buildMetadata`. Workspace releases and releases with plugins
+are not yet supported with this option; they fail before release side effects.
+All existing local tags must be fetched before releasing so equal-precedence
+tags can be detected. Missing or empty environment values cause an error at
+configuration load, including for non-release commands.
 
-The equivalent TOML key is `build_metadata`; JSON uses `buildMetadata`.
+The TOML and JSON key is `build_metadata` (JSON also accepts `buildMetadata`).
 
 ### Configuration templates
 

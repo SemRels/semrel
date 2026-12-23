@@ -162,6 +162,9 @@ func runChangelog(ctx context.Context, configFile string, outputFormat string, w
 	if nextVer == nil {
 		return emitNoChangelog(outputFormat, currentTag, len(parsed), 2)
 	}
+	if cfg.BuildMetadata != nil {
+		nextVer.Metadata = *cfg.BuildMetadata
+	}
 	nextTag := tagPrefix + nextVer.String()
 
 	gen := changelog.NewGenerator()
