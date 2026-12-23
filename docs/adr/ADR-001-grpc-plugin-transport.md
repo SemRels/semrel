@@ -3,7 +3,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | Accepted |
+| **Status** | Implemented (gRPC only) |
 | **Date** | 2026-05-22 |
 | **Authors** | @mwaldheim @tboerger |
 
@@ -125,24 +125,35 @@ compatibility during transition.
 
 ## Implementation status / compatibility
 
-Implemented in the core by `internal/pluginhost` on top of the semrel-api
-`plugin` package and SDK (`sdk.Serve`). The rollout keeps the legacy
-environment-variable protocol as a first-class fallback, so no existing plugin
-breaks.
+**Implemented, gRPC only.** The core speaks only this protocol, through
+`internal/pluginhost` on top of the semrel-api `plugin` package; plugins use
+the semrel-api SDK (`sdk.Serve`) or any gRPC implementation of the handshake.
+A first rollout kept the legacy environment-variable protocol
+(`SEMREL_*` env, `stdout`, exit code) as a fallback with a `protocol` override
+(`args.protocol`, `SEMREL_PLUGIN_PROTOCOL`). That fallback, the override and
+the env protocol were **removed** in the release that introduced the gRPC-only
+transport (breaking change); see the
+[migration guide](../migration/grpc-plugins.md).
 
-### Detection
+### Start and handshake
 
-1. The core starts the plugin binary **once** with the full legacy environment
-   (`SEMREL_*`, `SEMREL_PLUGIN_<KEY>`, plus `SEMREL_PHASE`) and the go-plugin
-   magic cookie (`SEMREL_PLUGIN=semrel-v1`, `PLUGIN_PROTOCOL_VERSIONS=1`).
-2. The first `stdout` line is sniffed. A go-plugin handshake
-   (`1|1|<network>|<addr>|grpc`) makes the core reattach to the running process
-   and use gRPC. Anything else, including no output, an empty first line, or an
-   exit before any newline, means the plugin is a legacy plugin that is already
-   doing its work: the sniffed bytes and the remaining output are forwarded
-   unchanged and the exit code decides success. The plugin is never started
-   twice, so side effects happen exactly once.
-3. After the RPC the core requests a graceful shutdown, reaps the child, and
+1. The core starts the plugin binary **once** with `os.Environ()`, the
+   go-plugin magic cookie (`SEMREL_PLUGIN=semrel-v1`,
+   `PLUGIN_PROTOCOL_VERSIONS=1`) and `SEMREL_DRY_RUN=true`. The release context
+   and `args:` are **not** exported as environment variables.
+2. The first `stdout` line must be a go-plugin handshake
+   (`1|1|<tcp|unix>|<addr>|grpc`); the core reattaches to the running process
+   and calls `MetadataPlugin.GetInfo`. Anything else — other output, no output,
+   an empty first line, an exit before the handshake, or no handshake within
+   30 seconds — fails with `plugin "<name>" does not speak the semrel gRPC
+   plugin protocol (ADR-001). Upgrade it to a release built with
+   github.com/SemRels/semrel-api/sdk.`, the (truncated) first line and a link
+   to the migration guide.
+3. **Legacy guard:** an old env-protocol plugin started by mistake sees no
+   release context but `SEMREL_DRY_RUN=true`, so it cannot cause side effects
+   before the core rejects it. SDK plugins never read `SEMREL_DRY_RUN` from the
+   process environment (`sdk.Getenv` takes it from the `ReleaseContext`).
+4. After the RPC the core requests a graceful shutdown, reaps the child, and
    kills it if it is still alive after a short grace period.
 
 ### Host dispatch
@@ -152,11 +163,12 @@ The phase's preferred RPC is used when served:
 
 | Phase | Preferred RPC |
 |-------|-----|
-| `condition` | `ConditionPlugin.Verify` |
-| analyzer (dry-run) | `AnalyzerPlugin.Analyze` |
-| `generator` | `GeneratorPlugin.GenerateNotes` (notes become the changelog) |
-| `pre-tag` | `UpdaterPlugin.Update` |
-| `release` | first of `PublisherPlugin.Publish`, `ProviderPlugin.CreateRelease`, `HooksPlugin.OnSuccess`, `UpdaterPlugin.Update` |
+| `condition` | `CIConditionPlugin.VerifyConditions` |
+| analyzer (dry-run) | `CommitAnalyzerPlugin.AnalyzeCommits` |
+| `generator` | `ChangelogGeneratorPlugin.GenerateNotes` (notes become the changelog) |
+| `pre-tag` | `FilesUpdaterPlugin.UpdateFiles` |
+| `release` | first of `PublisherPlugin.Publish`, `ProviderPlugin.CreateRelease`, `HooksPlugin.OnSuccess`, `FilesUpdaterPlugin.UpdateFiles` |
+| `release-pr` | `ProviderPlugin.UpsertPullRequest` / `ClosePullRequest` (`Unimplemented` = release-PR mode not supported) |
 
 Dispatch never fails only because a plugin's category does not match the
 phase, since users configure the phase (e.g. `generator-changelog-md` with
@@ -164,40 +176,33 @@ phase, since users configure the phase (e.g. `generator-changelog-md` with
 the first served category in the fixed order `UPDATER` → `GENERATOR` →
 `PUBLISHER` → `PROVIDER` → `HOOKS` → `CONDITION` → `ANALYZER`, with the same
 `ReleaseContext` (`phase` set). Outside the `generator` phase, `GenerateNotes`
-notes and `ExecutionReport.output` are forwarded where legacy `stdout` went; in
-the `generator` phase a fallback RPC's output becomes the changelog, exactly
-like legacy `stdout`. Only a plugin that serves no category is an error.
+notes and `ExecutionReport.output` are shown to the user; in the `generator`
+phase a fallback RPC's output becomes the changelog. Only a plugin that serves
+no category is an error.
 
-The `ReleaseContext` is built from the same data as the legacy environment, so
-both protocols see identical values. `ExecutionReport.output` is written where
-legacy `stdout` went; `summary_json` feeds the dry-run summary; a non-empty
+`args:` travel stringified in `ReleaseContext.config`; plugins read them as
+`SEMREL_PLUGIN_<KEY>` through `sdk.Getenv`, which also accepts a process
+environment variable `SEMREL_PLUGIN_<KEY>` as a settings source.
+`ExecutionReport.summary_json` feeds the dry-run summary; a non-empty
 `error_message` or an RPC error fails the plugin. `GetInfo.schema_version` and
-`supports_dry_run` replace the `plugin_schema_version` / `plugin_dry_run`
-`stderr` markers for gRPC plugins.
+`supports_dry_run` declare the dry-run capabilities. `semrel doctor` checks
+plugins with `GetInfo`, and `semrel plugin call` invokes a single RPC for
+manual testing.
 
 ### Compatibility matrix
 
-| Core | Plugin | Protocol used |
-|------|--------|---------------|
-| new | legacy env plugin | legacy (cookie ignored, output and exit code unchanged) |
-| new | SDK dual-mode plugin | gRPC |
-| old | SDK dual-mode plugin | legacy (no cookie, so `sdk.Serve` runs the env path) |
-| old | legacy env plugin | legacy |
+| Core | Plugin | Result |
+|------|--------|--------|
+| gRPC-only core | gRPC plugin (semrel-api SDK or other language) | works |
+| gRPC-only core | legacy env plugin | fails with the upgrade hint; no side effects (legacy guard) |
+| older core (env protocol) | gRPC-only plugin | plugin prints a hint (`semrel plugin call …`) and exits 2 |
+| older core | legacy env plugin | legacy (unchanged) |
 
-### Override switch
-
-- Per plugin: `args: { protocol: auto | legacy | grpc }`. The key is reserved
-  and is not passed to the plugin as `SEMREL_PLUGIN_PROTOCOL`.
-- Globally: `SEMREL_PLUGIN_PROTOCOL=auto | legacy | grpc` in the core's
-  environment, for plugins without their own `protocol`.
-- `legacy` starts the plugin without the cookie (exactly the pre-gRPC
-  behaviour). `grpc` requires a handshake within 30 seconds and fails on a
-  legacy plugin. `auto` (default) never times out, because a silent plugin is a
-  legacy plugin at work.
+Upgrade semrel and all plugins together. The removed `protocol` arg is a
+configuration error; `SEMREL_PLUGIN_PROTOCOL` is ignored.
 
 ### Known limitations
 
-- The `release-pr` provider call still uses the legacy protocol only.
 - Plugin `stdout`/`stderr` written outside RPC results is forwarded on a
   best-effort basis (go-plugin streams it asynchronously); important output
   belongs in `ExecutionReport.output`.

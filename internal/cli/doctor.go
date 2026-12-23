@@ -12,13 +12,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/SemRels/semrel/internal/colors"
+	"github.com/SemRels/semrel/internal/pluginhost"
 	"github.com/SemRels/semrel/internal/registry"
 	"github.com/SemRels/semrel/pkg/config"
 	gitpkg "github.com/SemRels/semrel/pkg/git"
+	"github.com/SemRels/semrel/pkg/plugininstance"
 )
 
 // DoctorCheck represents a single pre-flight check performed by `semrel doctor`.
@@ -205,15 +208,42 @@ func checkPlugins(cfg *config.Config) []DoctorCheck {
 				Fix:     fmt.Sprintf("verify the path or run `semrel plugin install %s`", label),
 			})
 		} else {
-			checks = append(checks, DoctorCheck{
-				Name:    name,
-				Status:  "ok",
-				Message: fmt.Sprintf("found at %s", foundPath),
-			})
+			checks = append(checks, checkPluginInfo(spec, name, label, foundPath))
 		}
 	}
 
 	return checks
+}
+
+// pluginInfoTimeout bounds the GetInfo probe of a single plugin.
+const pluginInfoTimeout = 30 * time.Second
+
+// checkPluginInfo starts the plugin over gRPC and reads its metadata, which
+// also verifies that it speaks the semrel gRPC plugin protocol.
+func checkPluginInfo(spec plugininstance.PluginSpec, name, label, path string) DoctorCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), pluginInfoTimeout)
+	defer cancel()
+	p, err := pluginhost.Start(ctx, pluginhost.StartOptions{Name: spec.InstanceID(), Binary: path})
+	if err != nil {
+		return DoctorCheck{
+			Name:    name,
+			Status:  "fail",
+			Message: fmt.Sprintf("found at %s but GetInfo failed: %v", path, err),
+			Fix:     fmt.Sprintf("upgrade the plugin: `semrel plugin update %s` (see %s)", label, pluginhost.MigrationGuide),
+		}
+	}
+	defer p.Close()
+	info := p.Info
+	version := info.GetVersion()
+	if version == "" {
+		version = "unknown version"
+	}
+	return DoctorCheck{
+		Name:   name,
+		Status: "ok",
+		Message: fmt.Sprintf("found at %s (%s %s, %s)", path, info.GetName(), version,
+			pluginhost.CategoryNames(info.GetCategories())),
+	}
 }
 
 // checkBranch verifies the current branch is a configured release branch.

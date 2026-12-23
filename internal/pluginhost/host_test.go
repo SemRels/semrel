@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	semrelv1 "github.com/SemRels/semrel-api/api/gen/v1"
-	"github.com/SemRels/semrel-api/sdk"
 )
 
 var fixtures = map[string]string{}
@@ -57,15 +56,23 @@ type run struct {
 	log    string
 }
 
-func newRun(t *testing.T, fixture, phase string, extraEnv ...string) *run {
+// newRun prepares a call of a fixture. Fixture knobs are environment
+// variables (inherited by the plugin process), so tests use t.Setenv.
+func newRun(t *testing.T, fixture, phase string, env ...string) *run {
 	t.Helper()
 	r := &run{log: filepath.Join(t.TempDir(), "calls.log")}
+	t.Setenv("FIXTURE_LOG", r.log)
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
 	r.req = Request{
-		Binary: fixtures[fixture],
-		Phase:  phase,
-		Env:    append(append(os.Environ(), "FIXTURE_LOG="+r.log, "SEMREL_PHASE="+phase), extraEnv...),
-		Stdout: &r.stdout,
-		Stderr: &r.stderr,
+		Name:    fixture,
+		Binary:  fixtures[fixture],
+		Phase:   phase,
+		Context: &semrelv1.ReleaseContext{},
+		Stdout:  &r.stdout,
+		Stderr:  &r.stderr,
 	}
 	return r
 }
@@ -89,84 +96,6 @@ func (r *run) calls(t *testing.T) []string {
 	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 }
 
-func TestLegacyPluginAutoDetected(t *testing.T) {
-	r := newRun(t, "legacyplugin", PhaseRelease, "SEMREL_TAG_NAME=v1.2.0", "SEMREL_PLUGIN_GREETING=hi", EnvProtocol+"=auto")
-	res, err := r.exec(t)
-	if err != nil {
-		t.Fatalf("Run: %v (stderr %q)", err, r.stderr.String())
-	}
-	if res.Protocol != ProtocolLegacy {
-		t.Fatalf("protocol = %q, want legacy", res.Protocol)
-	}
-	if got := r.stdout.String(); got != "legacy stdout\nsecond line\n" {
-		t.Fatalf("stdout = %q", got)
-	}
-	if got := r.stderr.String(); got != "legacy stderr\nplugin_schema_version=1\n" {
-		t.Fatalf("stderr = %q", got)
-	}
-	calls := r.calls(t)
-	want := "legacy phase=release cookie=semrel-v1 tag=v1.2.0 greeting=hi protocol="
-	if len(calls) != 1 || calls[0] != want {
-		t.Fatalf("plugin executions = %q, want exactly [%q]", calls, want)
-	}
-}
-
-func TestLegacyOutputEdgeCases(t *testing.T) {
-	for _, out := range []string{
-		"",
-		`\nafter an empty first line\n`,
-		"no trailing newline",
-		`1|1|looks like a handshake but is not\n`,
-		"1",
-		`1|1|unix|/nonexistent|netrpc\nrest\n`,
-	} {
-		t.Run(out, func(t *testing.T) {
-			r := newRun(t, "legacyplugin", PhaseRelease, "FIXTURE_STDOUT="+out)
-			res, err := r.exec(t)
-			if err != nil || res.Protocol != ProtocolLegacy {
-				t.Fatalf("Run = %+v, %v", res, err)
-			}
-			if want := strings.ReplaceAll(out, `\n`, "\n"); r.stdout.String() != want {
-				t.Fatalf("stdout = %q, want %q", r.stdout.String(), want)
-			}
-			if calls := r.calls(t); len(calls) != 1 {
-				t.Fatalf("plugin ran %d times", len(calls))
-			}
-		})
-	}
-}
-
-func TestLegacyExitCodeMatchesPureLegacy(t *testing.T) {
-	var msgs []string
-	for _, p := range []Protocol{ProtocolAuto, ProtocolLegacy} {
-		r := newRun(t, "legacyplugin", PhaseRelease, "SEMREL_PLUGIN_EXIT=4")
-		r.req.Protocol = p
-		_, err := r.exec(t)
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 4 {
-			t.Fatalf("%s: err = %v, want exit code 4", p, err)
-		}
-		if r.stdout.String() != "legacy stdout\nsecond line\n" {
-			t.Fatalf("%s: stdout = %q", p, r.stdout.String())
-		}
-		msgs = append(msgs, err.Error())
-	}
-	if msgs[0] != msgs[1] {
-		t.Fatalf("auto error %q differs from legacy error %q", msgs[0], msgs[1])
-	}
-}
-
-func TestProtocolLegacySetsNoCookie(t *testing.T) {
-	r := newRun(t, "legacyplugin", PhasePreTag)
-	r.req.Protocol = ProtocolLegacy
-	if _, err := r.exec(t); err != nil {
-		t.Fatal(err)
-	}
-	if calls := r.calls(t); len(calls) != 1 || !strings.Contains(calls[0], "cookie= ") {
-		t.Fatalf("calls = %q, want one run without cookie", calls)
-	}
-}
-
 func TestSDKPluginUsesGRPC(t *testing.T) {
 	r := newRun(t, "sdkplugin", PhaseCondition)
 	start := time.Now()
@@ -175,7 +104,7 @@ func TestSDKPluginUsesGRPC(t *testing.T) {
 		t.Fatalf("Run: %v (stderr %q)", err, r.stderr.String())
 	}
 	t.Logf("gRPC round trip took %s", time.Since(start))
-	if res.Protocol != ProtocolGRPC || res.RPC != "VerifyConditions" {
+	if res.RPC != "VerifyConditions" {
 		t.Fatalf("result = %+v", res)
 	}
 	if res.Info.GetName() != "sdkplugin" || res.Info.GetSchemaVersion() != 2 || !res.Info.GetSupportsDryRun() {
@@ -192,68 +121,96 @@ func TestSDKPluginUsesGRPC(t *testing.T) {
 	}
 }
 
-func TestSDKPluginWithoutCookieRunsLegacy(t *testing.T) {
-	// Simulates an old core: no magic cookie in the environment.
-	r := newRun(t, "sdkplugin", PhaseRelease)
-	r.req.Protocol = ProtocolLegacy
-	res, err := r.exec(t)
-	if err != nil || res.Protocol != ProtocolLegacy {
-		t.Fatalf("Run = %+v, %v", res, err)
+func TestProcessEnvCarriesNoReleaseContext(t *testing.T) {
+	envDump := filepath.Join(t.TempDir(), "env")
+	r := newRun(t, "sdkplugin", PhaseRelease, "FIXTURE_ENV_DUMP="+envDump, "SEMREL_PLUGIN_TOKEN=from-env")
+	r.req.Context = &semrelv1.ReleaseContext{TagName: "v1.2.0", Config: map[string]string{"greeting": "hi"}}
+	if _, err := r.exec(t); err != nil {
+		t.Fatal(err)
 	}
-	if got := r.stdout.String(); got != "legacy output phase=release\n" {
-		t.Fatalf("stdout = %q", got)
+	b, err := os.ReadFile(envDump)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if calls := r.calls(t); len(calls) != 1 || calls[0] != "legacy phase=release dry_run=false" {
+	env := "\n" + string(b) + "\n"
+	for _, want := range []string{"\nSEMREL_PLUGIN=semrel-v1\n", "\nSEMREL_DRY_RUN=true\n", "\nSEMREL_PLUGIN_TOKEN=from-env\n"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("plugin env lacks %q", strings.TrimSpace(want))
+		}
+	}
+	for _, banned := range []string{"\nSEMREL_TAG_NAME=", "\nSEMREL_PHASE=", "\nSEMREL_PLUGIN_GREETING="} {
+		if strings.Contains(env, banned) {
+			t.Errorf("plugin env must not contain %s", strings.TrimSpace(banned))
+		}
+	}
+}
+
+func TestLegacyPluginIsRejectedWithoutSideEffects(t *testing.T) {
+	r := newRun(t, "legacyplugin", PhaseRelease, "SEMREL_PLUGIN_GREETING=")
+	r.req.Context = &semrelv1.ReleaseContext{TagName: "v1.2.0", Config: map[string]string{"greeting": "hi"}}
+	_, err := r.exec(t)
+	var nh *NoHandshakeError
+	if !errors.As(err, &nh) || nh.FirstLine != "legacy stdout" {
+		t.Fatalf("err = %v, want NoHandshakeError with first line", err)
+	}
+	for _, want := range []string{"does not speak the semrel gRPC plugin protocol", "semrel-api/sdk", "docs/migration/grpc-plugins.md"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	// The old plugin ran once, as a dry run and without release data.
+	if calls := r.calls(t); len(calls) != 1 || calls[0] != "legacy cookie=semrel-v1 dry_run=true tag= greeting=" {
 		t.Fatalf("calls = %q", calls)
 	}
-}
-
-func TestProtocolGRPCRejectsLegacyPlugin(t *testing.T) {
-	r := newRun(t, "legacyplugin", PhaseRelease)
-	r.req.Protocol = ProtocolGRPC
-	_, err := r.exec(t)
-	if !errors.Is(err, ErrNoHandshake) || !strings.Contains(err.Error(), "legacy stdout") {
-		t.Fatalf("err = %v, want ErrNoHandshake with first line", err)
+	if r.stdout.Len() != 0 {
+		t.Fatalf("output of a rejected plugin must not be forwarded: %q", r.stdout.String())
 	}
 }
 
-func TestProtocolGRPCHandshakeTimeout(t *testing.T) {
+func TestPluginExitingWithoutHandshake(t *testing.T) {
+	r := newRun(t, "legacyplugin", PhaseRelease, "FIXTURE_STDOUT=", "SEMREL_PLUGIN_EXIT=3")
+	_, err := r.exec(t)
+	var nh *NoHandshakeError
+	if !errors.As(err, &nh) || !strings.Contains(err.Error(), "exited without a handshake: exit status 3") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEmptyFirstLineIsNoHandshake(t *testing.T) {
+	r := newRun(t, "legacyplugin", PhaseRelease, `FIXTURE_STDOUT=\nlater`)
+	_, err := r.exec(t)
+	var nh *NoHandshakeError
+	if !errors.As(err, &nh) || !strings.Contains(err.Error(), "printed no handshake") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestHandshakeTimeout(t *testing.T) {
 	old := HandshakeTimeout
 	HandshakeTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { HandshakeTimeout = old })
 	r := newRun(t, "noshakeplugin", PhaseRelease, "FIXTURE_SILENT=1")
-	r.req.Protocol = ProtocolGRPC
 	start := time.Now()
 	_, err := r.exec(t)
-	if !errors.Is(err, ErrNoHandshake) {
-		t.Fatalf("err = %v, want ErrNoHandshake", err)
+	var nh *NoHandshakeError
+	if !errors.As(err, &nh) || !strings.Contains(err.Error(), "no handshake within") {
+		t.Fatalf("err = %v", err)
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("timeout took %s", d)
 	}
 }
 
-func TestProtocolGRPCPartialOutputFailsFast(t *testing.T) {
+func TestPartialOutputFailsFast(t *testing.T) {
 	r := newRun(t, "noshakeplugin", PhaseRelease)
-	r.req.Protocol = ProtocolGRPC
 	start := time.Now()
 	_, err := r.exec(t)
-	if !errors.Is(err, ErrNoHandshake) || !strings.Contains(err.Error(), "still working") {
+	var nh *NoHandshakeError
+	if !errors.As(err, &nh) || !strings.Contains(err.Error(), "still working") {
 		t.Fatalf("err = %v", err)
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("took %s, want fail fast", d)
-	}
-}
-
-func TestNoHandshakeOutputIsLegacy(t *testing.T) {
-	r := newRun(t, "noshakeplugin", PhaseRelease, "FIXTURE_SLEEP=50ms")
-	res, err := r.exec(t)
-	if err != nil || res.Protocol != ProtocolLegacy {
-		t.Fatalf("Run = %+v, %v", res, err)
-	}
-	if r.stdout.String() != "still working" {
-		t.Fatalf("stdout = %q", r.stdout.String())
 	}
 }
 
@@ -262,8 +219,8 @@ func TestContextCancellationStopsSilentPlugin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := Run(ctx, r.req); err == nil {
-		t.Fatal("expected an error after cancellation")
+	if _, err := Run(ctx, r.req); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want deadline exceeded", err)
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("cancellation took %s", d)
@@ -291,8 +248,8 @@ func TestReleaseCategoryDispatch(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.categories+"/"+tt.phase, func(t *testing.T) {
-			r := newRun(t, "sdkplugin", tt.phase, "FIXTURE_CATEGORIES="+tt.categories,
-				"SEMREL_CHANGELOG=## notes")
+			r := newRun(t, "sdkplugin", tt.phase, "FIXTURE_CATEGORIES="+tt.categories)
+			r.req.Context = &semrelv1.ReleaseContext{Changelog: "## notes"}
 			res, err := r.exec(t)
 			if err != nil {
 				t.Fatalf("Run: %v (stderr %q)", err, r.stderr.String())
@@ -309,8 +266,8 @@ func TestReleaseCategoryDispatch(t *testing.T) {
 
 func TestGeneratorOnlyPluginInPreTagWritesFile(t *testing.T) {
 	changelog := filepath.Join(t.TempDir(), "CHANGELOG.md")
-	r := newRun(t, "sdkplugin", PhasePreTag, "FIXTURE_CATEGORIES=generator", "SEMREL_TAG_NAME=v1.2.0")
-	r.req.Config = map[string]string{"write_file": changelog}
+	r := newRun(t, "sdkplugin", PhasePreTag, "FIXTURE_CATEGORIES=generator")
+	r.req.Context = &semrelv1.ReleaseContext{TagName: "v1.2.0", Config: map[string]string{"write_file": changelog}}
 	res, err := r.exec(t)
 	if err != nil {
 		t.Fatalf("Run: %v (stderr %q)", err, r.stderr.String())
@@ -322,7 +279,7 @@ func TestGeneratorOnlyPluginInPreTagWritesFile(t *testing.T) {
 	if b, err := os.ReadFile(changelog); err != nil || string(b) != notes {
 		t.Fatalf("CHANGELOG.md = %q, %v", b, err)
 	}
-	// Outside the generator phase the notes are forwarded like legacy stdout.
+	// Outside the generator phase the notes are forwarded as output.
 	if got := r.stdout.String(); got != notes+"grpc output from GenerateNotes\n" {
 		t.Fatalf("stdout = %q", got)
 	}
@@ -345,7 +302,7 @@ func TestGRPCErrorPropagation(t *testing.T) {
 	for _, phase := range []string{PhaseCondition, PhaseGenerator, PhaseRelease} {
 		t.Run(phase, func(t *testing.T) {
 			r := newRun(t, "sdkplugin", phase)
-			r.req.Config = map[string]string{"fail": "boom"}
+			r.req.Context = &semrelv1.ReleaseContext{Config: map[string]string{"fail": "boom"}}
 			_, err := r.exec(t)
 			var pe *Error
 			if !errors.As(err, &pe) || pe.Message != "boom" {
@@ -356,7 +313,8 @@ func TestGRPCErrorPropagation(t *testing.T) {
 }
 
 func TestGeneratorNotesAndReport(t *testing.T) {
-	r := newRun(t, "sdkplugin", PhaseGenerator, "SEMREL_TAG_NAME=v2.0.0", "SEMREL_DRY_RUN=true")
+	r := newRun(t, "sdkplugin", PhaseGenerator)
+	r.req.Context = &semrelv1.ReleaseContext{TagName: "v2.0.0", DryRun: true}
 	res, err := r.exec(t)
 	if err != nil {
 		t.Fatal(err)
@@ -370,83 +328,55 @@ func TestGeneratorNotesAndReport(t *testing.T) {
 	}
 }
 
-func TestBothProtocolsSeeIdenticalContext(t *testing.T) {
-	releaseEnv := []string{
-		"SEMREL_CURRENT_VERSION=pkg/v1.1.0",
-		"SEMREL_VERSION=1.2.0",
-		"SEMREL_TAG_NAME=pkg/v1.2.0",
-		"SEMREL_NEXT_VERSION=1.2.0",
-		"SEMREL_BUMP=minor",
-		"SEMREL_TAG_PREFIX=pkg/v",
-		"SEMREL_CHANGELOG=## 1.2.0\n- feat: x\n",
-		"SEMREL_BRANCH=main",
-		"SEMREL_DRY_RUN=false",
-		"SEMREL_PACKAGE_NAME=pkg",
-		"SEMREL_PACKAGE_PATH=/repo/pkg",
-		`SEMREL_COMMITS=["feat: x","fix: y"]`,
-		`SEMREL_COMMIT_HASHES=["aaa","bbb"]`,
-		`SEMREL_CONTRIBUTORS=[{"name":"A","email":"a@x","commits":2,"firstContribution":true}]`,
-		"SEMREL_PLUGIN_GREETING=hi",
+func TestContextReachesPluginWithPhase(t *testing.T) {
+	dump := filepath.Join(t.TempDir(), "ctx.json")
+	r := newRun(t, "sdkplugin", PhasePreTag, "FIXTURE_CTX_DUMP="+dump)
+	want := &semrelv1.ReleaseContext{
+		CurrentVersion: "pkg/v1.1.0", Version: "1.2.0", TagName: "pkg/v1.2.0", TagPrefix: "pkg/v",
+		Bump: "minor", Changelog: "## notes", Branch: "main", DryRun: true,
+		Commits: []*semrelv1.Commit{{Sha: "abc", RawMessage: "feat: x"}},
+		Config:  map[string]string{"greeting": "hi"},
 	}
-	dumps := map[Protocol]*semrelv1.ReleaseContext{}
-	for _, p := range []Protocol{ProtocolLegacy, ProtocolGRPC} {
-		dump := filepath.Join(t.TempDir(), "ctx.json")
-		r := newRun(t, "sdkplugin", PhaseRelease, append(releaseEnv, "FIXTURE_CTX_DUMP="+dump)...)
-		r.req.Protocol = p
-		r.req.Config = map[string]string{"greeting": "hi", "protocol": string(p)}
-		if _, err := r.exec(t); err != nil {
-			t.Fatalf("%s: %v", p, err)
-		}
-		b, err := os.ReadFile(dump)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rc := &semrelv1.ReleaseContext{}
-		if err := protojson.Unmarshal(b, rc); err != nil {
-			t.Fatal(err)
-		}
-		dumps[p] = rc
+	r.req.Context = want
+	if _, err := r.exec(t); err != nil {
+		t.Fatal(err)
 	}
-	legacyCfg, grpcCfg := dumps[ProtocolLegacy].GetConfig(), dumps[ProtocolGRPC].GetConfig()
-	if grpcCfg["greeting"] != "hi" || legacyCfg["GREETING"] != "hi" {
-		t.Fatalf("config legacy=%v grpc=%v", legacyCfg, grpcCfg)
+	b, err := os.ReadFile(dump)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for k := range grpcCfg {
-		if IsProtocolKey(k) {
-			t.Fatalf("protocol key leaked into gRPC config: %v", grpcCfg)
-		}
-		if legacyCfg[sdk.PluginEnvKey(k)] != grpcCfg[k] {
-			t.Fatalf("config %q differs: legacy=%v grpc=%v", k, legacyCfg, grpcCfg)
-		}
+	got := &semrelv1.ReleaseContext{}
+	if err := protojson.Unmarshal(b, got); err != nil {
+		t.Fatal(err)
 	}
-	dumps[ProtocolLegacy].Config, dumps[ProtocolGRPC].Config = nil, nil
-	if !proto.Equal(dumps[ProtocolLegacy], dumps[ProtocolGRPC]) {
-		t.Fatalf("contexts differ:\nlegacy: %v\ngrpc:   %v", dumps[ProtocolLegacy], dumps[ProtocolGRPC])
+	expected := proto.Clone(want).(*semrelv1.ReleaseContext)
+	expected.Phase = PhasePreTag
+	if !proto.Equal(got, expected) {
+		t.Fatalf("context = %v\nwant %v", got, expected)
 	}
-	if got := dumps[ProtocolGRPC]; got.GetPhase() != PhaseRelease || len(got.GetCommits()) != 2 || got.GetCommits()[1].GetSha() != "bbb" ||
-		len(got.GetContributors()) != 1 || got.GetNextVersion().GetMinor() != 2 {
-		t.Fatalf("unexpected context %v", got)
+	if want.GetPhase() != "" {
+		t.Fatal("Run must not modify the caller's context")
 	}
 }
 
-func TestResolveProtocol(t *testing.T) {
-	tests := []struct {
-		cfg, env string
-		want     Protocol
-		wantErr  bool
-	}{
-		{"", "", ProtocolAuto, false},
-		{"", "legacy", ProtocolLegacy, false},
-		{"auto", "grpc", ProtocolGRPC, false},
-		{"grpc", "legacy", ProtocolGRPC, false},
-		{" Legacy ", "", ProtocolLegacy, false},
-		{"rest", "", "", true},
-		{"", "nope", "", true},
+func TestStartExposesProviderAndUnimplemented(t *testing.T) {
+	t.Setenv("FIXTURE_LOG", "")
+	p, err := Start(context.Background(), StartOptions{Name: "sdk", Binary: fixtures["sdkplugin"]})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		got, err := ResolveProtocol(tt.cfg, tt.env)
-		if got != tt.want || (err != nil) != tt.wantErr {
-			t.Errorf("ResolveProtocol(%q, %q) = %q, %v", tt.cfg, tt.env, got, err)
-		}
+	defer p.Close()
+	if !p.Serves(semrelv1.PluginCategory_PLUGIN_CATEGORY_PROVIDER) {
+		t.Fatalf("categories = %v", p.Info.GetCategories())
+	}
+	c, err := p.Dispense("provider")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.(semrelv1.ProviderPluginClient).UpsertPullRequest(context.Background(), &semrelv1.UpsertPullRequestRequest{
+		Ctx: &semrelv1.ReleaseContext{}, HeadBranch: "semrel/release-main", BaseBranch: "main", Title: "t",
+	})
+	if !IsUnimplemented(err) || !IsUnimplemented(RPCError("UpsertPullRequest", err)) {
+		t.Fatalf("err = %v, want Unimplemented", err)
 	}
 }

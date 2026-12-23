@@ -394,6 +394,23 @@ func TestValidate_Valid(t *testing.T) {
 	}
 }
 
+func TestValidate_RemovedProtocolArg(t *testing.T) {
+	cfg := &Config{
+		Branches:  []BranchConfig{{Name: "main"}},
+		Plugins:   []PluginConfig{{Uses: "git"}, {Uses: "npm", Args: map[string]interface{}{"Protocol": "legacy"}}},
+		ReleasePR: &ReleasePRConfig{Provider: &PluginConfig{Uses: "provider-github", Args: map[string]interface{}{"protocol": "auto"}}},
+	}
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("expected error for the removed protocol arg")
+	}
+	for _, want := range []string{"plugins[1]: args.Protocol was removed", "release_pr.provider: args.protocol was removed", "gRPC plugin protocol"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}
+
 func TestValidate_EmptyBranchName(t *testing.T) {
 	cfg := &Config{
 		TagPrefix: stringPtr("v"),

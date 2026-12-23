@@ -6,9 +6,19 @@ package cli
 
 import (
 	"testing"
+
+	"github.com/SemRels/semrel/pkg/plugininstance"
+
+	"github.com/SemRels/semrel-api/sdk"
 )
 
-func TestReleaseContextEnvStripsTagPrefixFromVersion(t *testing.T) {
+// releaseContextEnvMap renders the ReleaseContext sent to plugins in the
+// SEMREL_* form plugins read through sdk.Getenv.
+func releaseContextEnvMap(rel ReleaseSummary) map[string]string {
+	return sdk.EnvFromContext(buildReleaseContext(rel, plugininstance.PluginSpec{}, "", false))
+}
+
+func TestReleaseContextStripsTagPrefixFromVersion(t *testing.T) {
 	tests := []struct {
 		name, nextVersion, prefix, wantVersion string
 	}{
@@ -18,15 +28,7 @@ func TestReleaseContextEnvStripsTagPrefixFromVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := map[string]string{}
-			for _, kv := range releaseContextEnv(ReleaseSummary{NextVersion: tt.nextVersion, TagPrefix: tt.prefix}, false) {
-				for i := 0; i < len(kv); i++ {
-					if kv[i] == '=' {
-						env[kv[:i]] = kv[i+1:]
-						break
-					}
-				}
-			}
+			env := releaseContextEnvMap(ReleaseSummary{NextVersion: tt.nextVersion, TagPrefix: tt.prefix})
 			if env["SEMREL_VERSION"] != tt.wantVersion || env["SEMREL_NEXT_VERSION"] != tt.wantVersion {
 				t.Errorf("version = %q / %q, want %q", env["SEMREL_VERSION"], env["SEMREL_NEXT_VERSION"], tt.wantVersion)
 			}

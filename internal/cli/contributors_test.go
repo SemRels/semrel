@@ -6,7 +6,6 @@ package cli
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	gitpkg "github.com/SemRels/semrel/pkg/git"
@@ -57,15 +56,7 @@ func TestReleaseContextEnvIncludesContributorMetadata(t *testing.T) {
 		},
 	}
 
-	env := releaseContextEnv(rel, false)
-	envMap := make(map[string]string, len(env))
-	for _, entry := range env {
-		key, value, ok := strings.Cut(entry, "=")
-		if !ok {
-			continue
-		}
-		envMap[key] = value
-	}
+	envMap := releaseContextEnvMap(rel)
 
 	if envMap["SEMREL_COMMITS"] != `["feat: one","fix: two"]` {
 		t.Fatalf("SEMREL_COMMITS = %q", envMap["SEMREL_COMMITS"])

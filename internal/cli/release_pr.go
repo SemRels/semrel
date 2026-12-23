@@ -6,22 +6,19 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/SemRels/semrel-api/pullrequest"
 	"github.com/SemRels/semrel/internal/colors"
+	"github.com/SemRels/semrel/internal/pluginhost"
 	"github.com/SemRels/semrel/pkg/cioutput"
 	"github.com/SemRels/semrel/pkg/config"
 	gitpkg "github.com/SemRels/semrel/pkg/git"
@@ -29,6 +26,9 @@ import (
 	"github.com/SemRels/semrel/pkg/plugininstance"
 	"github.com/SemRels/semrel/pkg/releasepr"
 	"github.com/SemRels/semrel/pkg/semver"
+
+	semrelv1 "github.com/SemRels/semrel-api/api/gen/v1"
+	"github.com/SemRels/semrel-api/pullrequest"
 )
 
 // Release-PR actions reported by `semrel release-pr`. created, updated,
@@ -469,31 +469,6 @@ func releasePRProvider(cfg *config.Config) (plugininstance.PluginSpec, bool) {
 	return plugininstance.PluginSpec{}, false
 }
 
-// releasePRScrubbedEnv lists variables that must not reach a provider in a
-// pull-request operation: without a tag, a provider that predates
-// release-PR mode fails its config validation instead of creating a release.
-var releasePRScrubbedEnv = []string{
-	"SEMREL_TAG_NAME", "SEMREL_VERSION", "SEMREL_NEXT_VERSION", "SEMREL_PLUGIN_TAG_NAME",
-	pullrequest.EnvOperation,
-}
-
-func scrubReleasePREnv(env []string) []string {
-	out := env[:0:0]
-	for _, kv := range env {
-		key, _, _ := strings.Cut(kv, "=")
-		drop := strings.HasPrefix(key, "SEMREL_PR_")
-		for _, k := range releasePRScrubbedEnv {
-			if key == k {
-				drop = true
-			}
-		}
-		if !drop {
-			out = append(out, kv)
-		}
-	}
-	return out
-}
-
 // callReleasePRProvider runs the provider plugin for a pull-request operation.
 // In dry-run it returns nil without error when no provider is configured
 // or its binary is missing.
@@ -515,11 +490,6 @@ func callReleasePRProvider(ctx context.Context, cfg *config.Config, summary Rele
 		}
 		binPath, err = resolvePluginBinary(spec)
 	}
-	if err == nil {
-		if _, lookErr := exec.LookPath(binPath); lookErr != nil {
-			err = fmt.Errorf("plugin binary not found: %w", lookErr)
-		}
-	}
 	if err != nil {
 		if dryRun {
 			fmt.Fprintln(os.Stderr, colors.Warning(fmt.Sprintf("warning: release_pr provider %q: %v (skipped in dry-run)", label, err)))
@@ -528,37 +498,50 @@ func callReleasePRProvider(ctx context.Context, cfg *config.Config, summary Rele
 		return nil, fmt.Errorf("provider %q: %w", label, err)
 	}
 
-	env := scrubReleasePREnv(os.Environ())
-	env = append(env, scrubReleasePREnv(releaseContextEnv(summary, dryRun))...)
-	// Release-PR mode is env-protocol only (see ADR-001); args are passed
-	// like for every other plugin call, without the host-only protocol key.
-	var args []string
-	for k, v := range pluginArgs(spec) {
-		args = append(args, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+v)
-	}
-	env = append(env, scrubReleasePREnv(args)...)
-	env = append(env, req.Environ()...)
+	// Release-PR operations carry no tag: the release does not exist yet.
+	rc := buildReleaseContext(summary, spec, "release-pr", dryRun)
+	rc.TagName, rc.Version, rc.NextVersion = "", "", nil
 
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, binPath)
-	cmd.Env = env
-	cmd.Stdout = &stdout
-	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
-	runErr := cmd.Run()
-	res, parseErr := pullrequest.ParseResult(stdout.String())
-	if errors.Is(parseErr, pullrequest.ErrUnsupported) {
-		detail := strings.TrimSpace(stderr.String())
-		if runErr != nil {
-			detail = strings.TrimSpace(runErr.Error() + "\n" + detail)
+	p, err := pluginhost.Start(ctx, pluginhost.StartOptions{Name: label, Binary: binPath, Stderr: os.Stderr})
+	if err != nil {
+		return nil, err
+	}
+	defer p.Close()
+	if !p.Serves(semrelv1.PluginCategory_PLUGIN_CATEGORY_PROVIDER) {
+		return nil, fmt.Errorf("provider %q serves %s, not provider; release-PR mode needs a provider plugin",
+			label, pluginhost.CategoryNames(p.Info.GetCategories()))
+	}
+	c, err := p.Dispense("provider")
+	if err != nil {
+		return nil, err
+	}
+	client := c.(semrelv1.ProviderPluginClient)
+	var (
+		rpcName string
+		pr      *semrelv1.PullRequest
+		action  semrelv1.PullRequestAction
+	)
+	switch req.Operation {
+	case pullrequest.OperationClose:
+		rpcName = "ClosePullRequest"
+		var resp *semrelv1.ClosePullRequestResponse
+		resp, err = client.ClosePullRequest(ctx, req.CloseProto(rc))
+		pr, action = resp.GetPullRequest(), resp.GetAction()
+	default:
+		rpcName = "UpsertPullRequest"
+		var resp *semrelv1.UpsertPullRequestResponse
+		resp, err = client.UpsertPullRequest(ctx, req.UpsertProto(rc))
+		pr, action = resp.GetPullRequest(), resp.GetAction()
+	}
+	if err != nil {
+		if pluginhost.IsUnimplemented(err) {
+			return nil, fmt.Errorf("provider %q does not support release-PR mode (%s not implemented); upgrade it to a version with pull-request support", label, rpcName)
 		}
-		return nil, fmt.Errorf("provider %q does not support release-PR mode (no %s result); upgrade it to a version with pull-request support:\n%s",
-			label, strings.TrimSuffix(pullrequest.ResultPrefix, "="), detail)
+		return nil, fmt.Errorf("provider %q: %w", label, pluginhost.RPCError(rpcName, err))
 	}
-	if parseErr != nil {
-		return nil, fmt.Errorf("provider %q: %w", label, parseErr)
-	}
-	if runErr != nil {
-		return nil, fmt.Errorf("provider %q: %w", label, runErr)
+	res := pullrequest.ResultFromProto(pr, action)
+	if res.Action == "" {
+		return nil, fmt.Errorf("provider %q: %s returned no action", label, rpcName)
 	}
 	return &res, nil
 }

@@ -217,33 +217,37 @@ func (r *ReleaseNotes) RenderMyFormat() string {
 **Steps:**
 1. Create new plugin repository in semrel-plugins organization
 2. Use [plugin-template](../plugin-template/) as starting point
-3. Implement `sdk.Plugin` interface
+3. Serve the plugin's category with `sdk.Serve` from semrel-api
 4. Write tests
 5. Document in README
 6. Register in [semrel-registry](../semrel-registry/)
 
-**Plugin SDK Usage:**
+**Plugin SDK Usage:** plugins speak the semrel gRPC plugin protocol
+([ADR-001](adr/ADR-001-grpc-plugin-transport.md)) via the
+[semrel-api](https://github.com/SemRels/semrel-api) SDK:
 ```go
-import "github.com/SemRels/semrel/pkg/sdk"
+import (
+    semrelv1 "github.com/SemRels/semrel-api/api/gen/v1"
+    "github.com/SemRels/semrel-api/sdk"
+)
 
-type MyPlugin struct{}
+type hooks struct{ semrelv1.UnimplementedHooksPluginServer }
 
-func (p *MyPlugin) Execute(ctx context.Context, event sdk.ReleaseEvent) (*sdk.Result, error) {
-    // Validate input
-    if event.Version == "" {
+func (hooks) OnSuccess(_ context.Context, req *semrelv1.OnSuccessRequest) (*semrelv1.OnSuccessResponse, error) {
+    getenv := sdk.Getenv(req.GetCtx())
+    if getenv("SEMREL_VERSION") == "" {
         return nil, fmt.Errorf("version required")
     }
-    
     // Perform action
-    
-    // Return results
-    return &sdk.Result{
-        Outputs: map[string]string{
-            "output_key": "output_value",
-        },
-    }, nil
+    return &semrelv1.OnSuccessResponse{Report: &semrelv1.ExecutionReport{Output: "notified\n"}}, nil
+}
+
+func main() {
+    sdk.Serve(sdk.Plugin{Name: "hook-demo", Version: version, SupportsDryRun: true, Hooks: hooks{}})
 }
 ```
+
+See the [plugin development guide](plugin-development.md).
 
 ### Feature: New Configuration Option
 

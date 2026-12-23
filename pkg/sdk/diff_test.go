@@ -117,13 +117,3 @@ func TestMaskSecret(t *testing.T) {
 		t.Fatalf("MaskSecret(\"ghp_...\") = %q, want ghp_***", got)
 	}
 }
-
-func TestFormatDryRunSummary(t *testing.T) {
-	if got := FormatDryRunSummary(nil); got != "" {
-		t.Fatalf("expected empty summary for nil map, got %q", got)
-	}
-	got := FormatDryRunSummary(map[string]interface{}{"file": "package.json", "version": "1.2.3"})
-	if !strings.HasPrefix(got, DryRunSummaryPrefix) {
-		t.Fatalf("expected prefix %q, got %q", DryRunSummaryPrefix, got)
-	}
-}

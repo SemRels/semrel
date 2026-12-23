@@ -15,8 +15,13 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/SemRels/semrel/internal/pluginhost"
 	"github.com/SemRels/semrel/pkg/plugininstance"
+
+	semrelv1 "github.com/SemRels/semrel-api/api/gen/v1"
 )
 
 // buildHostFixture builds a plugin fixture from internal/pluginhost/testdata.
@@ -29,7 +34,11 @@ func buildHostFixture(t *testing.T, name string) string {
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
-	out, err := exec.Command("go", "build", "-o", bin, "../pluginhost/testdata/"+name).CombinedOutput()
+	// Tests may chdir into temp repos; build relative to this source file.
+	_, self, _, _ := runtime.Caller(0)
+	cmd := exec.Command("go", "build", "-o", bin, "../pluginhost/testdata/"+name)
+	cmd.Dir = filepath.Dir(self)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("building %s: %v\n%s", name, err, out)
 	}
@@ -86,41 +95,72 @@ func hostTestSummary() ReleaseSummary {
 	}
 }
 
-func TestPluginHostLegacyPluginRunsOnceWithLegacyOutput(t *testing.T) {
+func TestPluginHostRejectsLegacyPluginWithUpgradeHint(t *testing.T) {
 	calls := fixtureLog(t)
-	t.Setenv(pluginhost.EnvProtocol, "")
 	spec := plugininstance.PluginSpec{
 		Path:   buildHostFixture(t, "legacyplugin"),
-		Config: map[string]interface{}{"greeting": "hi", "protocol": "auto"},
+		Config: map[string]interface{}{"greeting": "hi"},
 	}
 	var runErr error
 	out := captureStdout(t, func() {
 		runErr = makePluginRunnerForPhase(false, hostTestSummary(), "release")(context.Background(), spec)
 	})
-	if runErr != nil {
-		t.Fatal(runErr)
+	var nh *pluginhost.NoHandshakeError
+	if !errors.As(runErr, &nh) || !strings.Contains(runErr.Error(), "docs/migration/grpc-plugins.md") {
+		t.Fatalf("err = %v, want NoHandshakeError with upgrade hint", runErr)
 	}
-	if out != "legacy stdout\nsecond line\n" {
+	if out != "" {
 		t.Fatalf("stdout = %q", out)
 	}
-	got := calls()
-	want := "legacy phase=release cookie=semrel-v1 tag=v1.2.0 greeting=hi protocol="
-	if len(got) != 1 || got[0] != want {
-		t.Fatalf("plugin executions = %q, want exactly [%q]", got, want)
+	// Started once, guarded as dry run, without release data or args.
+	if got := calls(); len(got) != 1 || got[0] != "legacy cookie=semrel-v1 dry_run=true tag= greeting=" {
+		t.Fatalf("plugin executions = %q", got)
 	}
 }
 
-func TestPluginHostLegacyExitCodeFailsPhase(t *testing.T) {
+func TestPluginHostPassesReleaseContextAndArgs(t *testing.T) {
 	fixtureLog(t)
-	t.Setenv("SEMREL_PLUGIN_EXIT", "2")
-	spec := plugininstance.PluginSpec{Path: buildHostFixture(t, "legacyplugin")}
+	dump := filepath.Join(t.TempDir(), "ctx.json")
+	t.Setenv("FIXTURE_CTX_DUMP", dump)
+	t.Setenv("FIXTURE_CATEGORIES", "updater")
+	t.Setenv(envRepositoryURL, "https://example.test/org/repo")
+	spec := plugininstance.PluginSpec{
+		Path:   buildHostFixture(t, "sdkplugin"),
+		Config: map[string]interface{}{"greeting": "hi", "count": 3, "empty": ""},
+	}
+	rel := hostTestSummary()
+	rel.commitHashes = []string{"abc"}
+	rel.packageName, rel.packagePath = "pkg/a", "/repo/pkg/a"
+	rel.contributors = []contributorMetadata{{Name: "A", Email: "a@x", Commits: 1, FirstContribution: true}}
 	var runErr error
 	captureStdout(t, func() {
-		runErr = makePluginRunnerForPhase(false, hostTestSummary(), "pre-tag")(context.Background(), spec)
+		runErr = makePluginRunnerForPhase(true, rel, "pre-tag")(context.Background(), spec)
 	})
-	var exitErr *exec.ExitError
-	if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 2 {
-		t.Fatalf("err = %v, want exit status 2", runErr)
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	b, err := os.ReadFile(dump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := &semrelv1.ReleaseContext{}
+	if err := protojson.Unmarshal(b, got); err != nil {
+		t.Fatal(err)
+	}
+	want := &semrelv1.ReleaseContext{
+		RepoUrl: "https://example.test/org/repo", Branch: "main",
+		LastVersion:    &semrelv1.SemanticVersion{Major: 1, Minor: 1},
+		NextVersion:    &semrelv1.SemanticVersion{Major: 1, Minor: 2},
+		Commits:        []*semrelv1.Commit{{Sha: "abc", RawMessage: "feat: x"}},
+		DryRun:         true,
+		Config:         map[string]string{"greeting": "hi", "count": "3"},
+		CurrentVersion: "v1.1.0", Version: "1.2.0", TagName: "v1.2.0", TagPrefix: "v", Bump: "minor",
+		Changelog: "## v1.2.0\n", PackageName: "pkg/a", PackagePath: "/repo/pkg/a",
+		Contributors: []*semrelv1.Contributor{{Name: "A", Email: "a@x", Commits: 1, FirstContribution: true}},
+		Phase:        "pre-tag",
+	}
+	if !proto.Equal(got, want) {
+		t.Fatalf("context = %v\nwant %v", got, want)
 	}
 }
 
@@ -140,63 +180,6 @@ func TestPluginHostSDKPluginUsesGRPC(t *testing.T) {
 	}
 	if got := calls(); len(got) != 1 || got[0] != "grpc VerifyConditions phase=condition dry_run=false" {
 		t.Fatalf("calls = %q", got)
-	}
-}
-
-func TestPluginHostProtocolOverrides(t *testing.T) {
-	sdkBin := buildHostFixture(t, "sdkplugin")
-	tests := []struct {
-		name, global string
-		config       map[string]interface{}
-		want         string
-	}{
-		{"config legacy", "", map[string]interface{}{"protocol": "legacy"}, "legacy phase=release dry_run=false"},
-		{"global legacy", "legacy", nil, "legacy phase=release dry_run=false"},
-		{"config wins over global", "legacy", map[string]interface{}{"protocol": "grpc"}, "grpc Publish phase=release dry_run=false"},
-		{"default auto", "", nil, "grpc Publish phase=release dry_run=false"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			calls := fixtureLog(t)
-			t.Setenv(pluginhost.EnvProtocol, tt.global)
-			spec := plugininstance.PluginSpec{Path: sdkBin, Config: tt.config}
-			var runErr error
-			captureStdout(t, func() {
-				runErr = makePluginRunnerForPhase(false, hostTestSummary(), "release")(context.Background(), spec)
-			})
-			if runErr != nil {
-				t.Fatal(runErr)
-			}
-			if got := calls(); len(got) != 1 || got[0] != tt.want {
-				t.Fatalf("calls = %q, want [%q]", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestPluginHostProtocolGRPCRejectsLegacyPlugin(t *testing.T) {
-	fixtureLog(t)
-	spec := plugininstance.PluginSpec{
-		Path:   buildHostFixture(t, "legacyplugin"),
-		Config: map[string]interface{}{"protocol": "grpc"},
-	}
-	var runErr error
-	captureStdout(t, func() {
-		runErr = makePluginRunnerForPhase(false, hostTestSummary(), "release")(context.Background(), spec)
-	})
-	if !errors.Is(runErr, pluginhost.ErrNoHandshake) {
-		t.Fatalf("err = %v, want ErrNoHandshake", runErr)
-	}
-}
-
-func TestPluginHostInvalidProtocolIsAnError(t *testing.T) {
-	spec := plugininstance.PluginSpec{
-		Path:   buildHostFixture(t, "legacyplugin"),
-		Config: map[string]interface{}{"protocol": "carrier-pigeon"},
-	}
-	err := makePluginRunnerForPhase(false, hostTestSummary(), "release")(context.Background(), spec)
-	if err == nil || !strings.Contains(err.Error(), "invalid plugin protocol") {
-		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -310,18 +293,6 @@ func TestPluginHostGeneratorNotesBecomeChangelog(t *testing.T) {
 	}
 }
 
-func TestPluginHostLegacyGeneratorCapturesStdout(t *testing.T) {
-	fixtureLog(t)
-	spec := plugininstance.PluginSpec{Path: buildHostFixture(t, "legacyplugin")}
-	notes, err := runGeneratorPlugin(context.Background(), spec, hostTestSummary())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if notes != "legacy stdout\nsecond line" {
-		t.Fatalf("notes = %q", notes)
-	}
-}
-
 func TestPluginHostDryRunReportFromGRPC(t *testing.T) {
 	sdkBin := buildHostFixture(t, "sdkplugin")
 	t.Run("generator", func(t *testing.T) {
@@ -363,14 +334,6 @@ func TestPluginHostDryRunReportFromGRPC(t *testing.T) {
 		spec := plugininstance.PluginSpec{Path: sdkBin, Config: map[string]interface{}{"fail": "boom"}}
 		report := runDryRunPlugin(context.Background(), spec, "analyzer", hostTestSummary(), "json")
 		if report.Status != "warning" || !strings.Contains(report.Warning, "AnalyzeCommits: boom") {
-			t.Fatalf("report = %+v", report)
-		}
-	})
-	t.Run("legacy override", func(t *testing.T) {
-		fixtureLog(t)
-		spec := plugininstance.PluginSpec{Path: sdkBin, Config: map[string]interface{}{"protocol": "legacy"}}
-		report := runDryRunPlugin(context.Background(), spec, "release", hostTestSummary(), "json")
-		if report.Status != "ok" || report.SchemaVersion != 1 || report.Output != "legacy output phase=release" {
 			t.Fatalf("report = %+v", report)
 		}
 	})

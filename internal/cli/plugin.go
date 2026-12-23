@@ -30,6 +30,8 @@ func newPluginCommand() *cobra.Command {
 Plugins extend semrel with providers, conditions, hooks and updaters.
 They are fetched from the plugin registry at https://semrels.github.io/semrel-registry.
 
+Plugins speak the semrel gRPC plugin protocol (ADR-001).
+
 Plugin phases (configured per plugin in .semrel.yaml):
   condition — runs before commit analysis; failure aborts the release
   pre-tag   — runs after changelog generation, before the git tag is created
@@ -42,7 +44,8 @@ Subcommands:
   semrel plugin search <query>    — search plugins by name or description
   semrel plugin install <name>    — download, install and lock a plugin
   semrel plugin update            — check or update plugins from .semrel.lock
-  semrel plugin restore           — install all plugins from .semrel.lock`,
+  semrel plugin restore           — install all plugins from .semrel.lock
+  semrel plugin call <path|name>  — call a plugin over gRPC for one phase`,
 	}
 
 	cmd.AddCommand(newPluginListCommand())
@@ -50,6 +53,7 @@ Subcommands:
 	cmd.AddCommand(newPluginInstallCommand())
 	cmd.AddCommand(newPluginUpdateCommand())
 	cmd.AddCommand(newPluginRestoreCommand())
+	cmd.AddCommand(newPluginCallCommand())
 	return cmd
 }
 
