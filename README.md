@@ -346,6 +346,16 @@ semrel takes supply-chain security seriously:
 
 See [SECURITY.md](SECURITY.md) for vulnerability reporting and artifact verification instructions.
 
+## Download reporting
+
+The [Download baseline workflow](.github/workflows/download-baseline.yml)
+records daily, timestamped GitHub binary-asset counts and separate public
+Registry counters. Its run summary compares 7- and 28-day snapshots when
+available, reports gaps rather than treating missing counters as zero, and
+breaks down CLI requests by release and platform. Snapshots are workflow
+artifacts retained for up to 90 days. Neither count measures unique users or
+assigns downloads to a website visit.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). All contributions require:
