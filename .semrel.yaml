@@ -10,12 +10,12 @@
 # Released plugins are pinned in .semrel.lock and restored by Semrel.
 #
 # provider-github is intentionally NOT listed here as a `phase: provider` plugin:
-# it needs the built release archives/checksums to already exist as
-# SEMREL_PLUGIN_ASSETS, but those can only be built *after* semrel has
-# determined the version/tag. The semrel-release workflow instead builds the
-# release assets after `semrel release` runs, then invokes provider-github
-# directly to create the GitHub release and upload the assets. The PR-comment
-# feature is not yet available from a published registry plugin version.
+# it needs the built release archives/checksums to already exist as its
+# `assets` arg, but those can only be built *after* semrel has determined the
+# version/tag. The semrel-release workflow instead builds the release assets
+# after `semrel release` runs, then calls provider-github (and hook-discord)
+# with `semrel plugin call` to create the GitHub release, upload the assets,
+# comment on the released pull requests and announce the release.
 #
 # Release-PR mode (docs/release-pr.md): every push to main runs
 # `semrel release-pr`, which keeps one rolling "chore(release): vX.Y.Z" pull
@@ -40,8 +40,8 @@ rules:
 plugins:
     - uses: "@semrel/condition-github-actions"
       phase: condition
-    # The wrapper maps core contributor metadata into the notes plugin's input.
-    - path: .github/scripts/release-notes-generator.sh
+    # First-time contributors come from the release context contributors.
+    - uses: "@semrel/generator-release-notes"
       phase: generator
       args:
           ai-disclosure: "true"
