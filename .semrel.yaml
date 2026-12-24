@@ -5,7 +5,10 @@
 #
 # semrel uses itself to manage its own releases — dogfooding.
 # version_ceiling keeps us in 0.x.x until we deliberately promote to 1.0.0.
-# To release 1.0.0: remove or raise version_ceiling and commit.
+# To release 1.0.0 (planned for CloudLand 2027): remove version_ceiling in a
+# commit marked as breaking, e.g. `chore(release)!: promote to 1.0.0` with a
+# `BREAKING CHANGE:` footer stating the stability promise. Removing the ceiling
+# alone only yields the next minor or patch release.
 #
 # Released plugins are pinned in .semrel.lock and restored by Semrel.
 #

@@ -15,7 +15,7 @@ removed. This is a breaking change for users and plugin authors.
 **Upgrade semrel and all plugins together.** A gRPC-only semrel cannot run
 old plugins, and gRPC-only plugins cannot be run by an old semrel.
 
-1. Upgrade semrel.
+1. Upgrade semrel to 0.33.0 or later.
 2. Upgrade every plugin to a release with gRPC support and commit the updated
    lock file:
 
@@ -27,6 +27,10 @@ old plugins, and gRPC-only plugins cannot be run by an old semrel.
 
    Plugins referenced with `path:` must be rebuilt from a gRPC-capable
    version.
+   Not ready to upgrade semrel yet? semrel 0.32 and earlier resolve unpinned
+   `uses:` entries to the newest registry version and would fetch gRPC-only
+   plugins. Pin the last legacy versions until you upgrade, e.g.
+   `semrel plugin install @semrel/provider-github@0.8.2` (writes `.semrel.lock`).
 3. Remove `protocol:` from every plugin's `args:` (and from
    `release_pr.provider.args`). It is now a validation error:
 
