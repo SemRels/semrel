@@ -3,6 +3,8 @@ module github.com/SemRels/semrel
 
 go 1.26.9
 
+toolchain go1.27.5
+
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/SemRels/semrel-api v0.1.6-0.20261223221617-572e9b3aae87
