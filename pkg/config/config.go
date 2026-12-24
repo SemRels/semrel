@@ -326,6 +326,9 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Sprintf("plugins[%d]: phase %q is not valid (must be condition, analyzer, generator, pre-tag, or release)", i, p.Phase))
 			}
 		}
+		if key, ok := removedProtocolArg(p.Args); ok {
+			errs = append(errs, fmt.Sprintf("plugins[%d]: args.%s %s", i, key, removedProtocolArgMsg))
+		}
 	}
 
 	if c.VersionCeiling != "" {
@@ -419,7 +422,25 @@ func (r *ReleasePRConfig) validate() []string {
 	if p := r.Provider; p != nil && strings.TrimSpace(p.Uses) == "" && strings.TrimSpace(p.Path) == "" {
 		errs = append(errs, "release_pr.provider: either 'uses' or 'path' must be set")
 	}
+	if p := r.Provider; p != nil {
+		if key, ok := removedProtocolArg(p.Args); ok {
+			errs = append(errs, fmt.Sprintf("release_pr.provider: args.%s %s", key, removedProtocolArgMsg))
+		}
+	}
 	return errs
+}
+
+const removedProtocolArgMsg = "was removed: semrel only speaks the gRPC plugin protocol (ADR-001); delete the setting and upgrade the plugin if needed (see docs/migration/grpc-plugins.md)"
+
+// removedProtocolArg reports the plugin arg that selected the removed
+// env-protocol fallback ("protocol", matched like SEMREL_PLUGIN_<KEY>).
+func removedProtocolArg(args map[string]interface{}) (string, bool) {
+	for k := range args {
+		if strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(strings.ToUpper(strings.TrimSpace(k))) == "PROTOCOL" {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 // envVarPattern matches ${env.VAR_NAME} placeholders in raw config data.

@@ -101,9 +101,9 @@ func TestInteractivePresentation(t *testing.T) {
 	}
 
 	stubs := t.TempDir()
-	condition := writeScript(t, stubs, "condition", "exit 0")
-	pretag := writeScript(t, stubs, "pretag", "exit 0")
-	provider := writeScript(t, stubs, "provider", "exit 0")
+	condition := stubPlugin(t, stubs, "condition")
+	pretag := stubPlugin(t, stubs, "pretag")
+	provider := stubPlugin(t, stubs, "provider")
 	config := fmt.Sprintf("branches:\n  - name: main\nplugins:\n  - path: %s\n    phase: condition\n  - path: %s\n    phase: pre-tag\n  - path: %s\n    phase: release\n", condition, pretag, provider)
 	if err := os.WriteFile(filepath.Join(dir, ".semrel.yaml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)

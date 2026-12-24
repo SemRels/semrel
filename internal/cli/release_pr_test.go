@@ -15,41 +15,25 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/SemRels/semrel/internal/registry"
 	gitpkg "github.com/SemRels/semrel/pkg/git"
 	"github.com/SemRels/semrel/pkg/releasepr"
+
+	semrelv1 "github.com/SemRels/semrel-api/api/gen/v1"
 )
 
-// fakeReleasePRProvider is a stateful stand-in for a provider plugin: it
-// remembers the last upserted title/body and reports created, updated or
-// unchanged like the real providers do.
-const fakeReleasePRProvider = `#!/bin/sh
-dir="$SEMREL_PLUGIN_STATE_DIR"
-env | sort > "$dir/env-$SEMREL_OPERATION"
-state="$dir/state"
-case "$SEMREL_OPERATION" in
-upsert-pull-request)
-  sig="$SEMREL_PR_TITLE|$(printf %s "$SEMREL_PR_BODY" | cksum)"
-  if [ ! -f "$state" ]; then action=created
-  elif [ "$(cat "$state")" = "$sig" ]; then action=unchanged
-  else action=updated; fi
-  [ "$SEMREL_DRY_RUN" = "true" ] || printf %s "$sig" > "$state"
-  echo "semrel_pull_request={\"action\":\"$action\",\"number\":7,\"url\":\"https://forge.test/pr/7\",\"state\":\"open\"}"
-  ;;
-close-pull-request)
-  if [ -f "$state" ]; then rm "$state"; echo 'semrel_pull_request={"action":"closed","number":7,"url":"https://forge.test/pr/7","state":"closed"}'
-  else echo 'semrel_pull_request={"action":"none"}'; fi
-  ;;
-*) echo "unexpected operation" >&2; exit 1 ;;
-esac
-`
-
-// oldReleaseProvider behaves like a provider that predates release-PR mode:
-// without SEMREL_TAG_NAME it fails validation and prints no result line.
-const oldReleaseProvider = `#!/bin/sh
-if [ -z "$SEMREL_TAG_NAME" ]; then echo "provider-github: SEMREL_TAG_NAME is required" >&2; exit 1; fi
-echo "created release $SEMREL_TAG_NAME"
-`
+// Provider modes of the sdkplugin fixture: stateful implements release-PR
+// operations (it remembers the last upserted request in state_dir and
+// reports created, updated or unchanged like the real providers do);
+// unsupportedProvider answers them with codes.Unimplemented, like a provider
+// that predates release-PR mode.
+const (
+	fakeReleasePRProvider = "stateful"
+	oldReleaseProvider    = "unsupported"
+)
 
 type releasePRFixture struct {
 	repo     string
@@ -65,9 +49,11 @@ func newReleasePRFixture(t *testing.T, provider string, extraConfig string) rele
 
 	f := releasePRFixture{repo: initReleaseRepo(t), remote: t.TempDir(), stateDir: t.TempDir()}
 	runReleaseGit(t, f.remote, "init", "--bare", "--quiet")
-	script := filepath.Join(f.stateDir, "provider.sh")
-	if err := os.WriteFile(script, []byte(provider), 0o755); err != nil {
-		t.Fatal(err)
+	t.Setenv("FIXTURE_LOG", "")
+	script := buildHostFixture(t, "sdkplugin")
+	stateArg := "      state_dir: " + f.stateDir + "\n"
+	if provider == oldReleaseProvider {
+		stateArg = "      unrelated: x\n"
 	}
 	commitReleaseFile(t, f.repo, "README.md", "hello\n", "feat: initial")
 	runReleaseGit(t, f.repo, "tag", "v0.1.0")
@@ -82,8 +68,7 @@ release_pr:
   provider:
     path: `+script+`
     args:
-      state_dir: `+f.stateDir+`
-`+extraConfig)
+`+stateArg+extraConfig)
 	runReleaseGit(t, f.repo, "remote", "add", "origin", f.remote)
 	runReleaseGit(t, f.repo, "push", "--quiet", "origin", "main", "--tags")
 	withWorkingDir(t, f.repo)
@@ -114,13 +99,23 @@ func (f releasePRFixture) remoteBranch(t *testing.T) string {
 	return strings.TrimSpace(string(out))
 }
 
-func (f releasePRFixture) providerEnv(t *testing.T, op string) string {
+// upsertRequest returns the last UpsertPullRequest request the provider got.
+func (f releasePRFixture) upsertRequest(t *testing.T) *semrelv1.UpsertPullRequestRequest {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.stateDir, "env-"+op))
+	req := &semrelv1.UpsertPullRequestRequest{}
+	f.readRequest(t, "upsert.json", req)
+	return req
+}
+
+func (f releasePRFixture) readRequest(t *testing.T, name string, m proto.Message) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.stateDir, name))
 	if err != nil {
-		t.Fatalf("provider was not called for %s: %v", op, err)
+		t.Fatalf("provider was not called (%s): %v", name, err)
 	}
-	return string(data)
+	if err := protojson.Unmarshal(data, m); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestReleasePRCreatesUpdatesAndStaysIdempotent(t *testing.T) {
@@ -154,19 +149,17 @@ func TestReleasePRCreatesUpdatesAndStaysIdempotent(t *testing.T) {
 	if tags := runReleaseGit(t, f.repo, "tag", "--list"); strings.Contains(tags, "v0.2.0") {
 		t.Fatalf("release-pr must not tag: %q", tags)
 	}
-	env := f.providerEnv(t, "upsert-pull-request")
-	for _, want := range []string{"SEMREL_PR_HEAD=semrel/release-main", "SEMREL_PR_BASE=main", "SEMREL_PR_VERSION=v0.2.0", `SEMREL_PR_LABELS=["release"]`, "SEMREL_PR_TITLE=chore(release): v0.2.0"} {
-		if !strings.Contains(env, want) {
-			t.Fatalf("provider env misses %q:\n%s", want, env)
-		}
+	up := f.upsertRequest(t)
+	if up.GetHeadBranch() != "semrel/release-main" || up.GetBaseBranch() != "main" || up.GetVersion() != "v0.2.0" ||
+		strings.Join(up.GetLabels(), ",") != "release" || up.GetTitle() != "chore(release): v0.2.0" {
+		t.Fatalf("upsert request = %v", up)
 	}
-	for _, banned := range []string{"SEMREL_TAG_NAME=", "SEMREL_VERSION=", "SEMREL_NEXT_VERSION="} {
-		if strings.Contains(env, "\n"+banned) {
-			t.Fatalf("provider env must not contain %s:\n%s", banned, env)
-		}
+	// No tag exists yet: the context carries no release version.
+	if rc := up.GetCtx(); rc.GetTagName() != "" || rc.GetVersion() != "" || rc.GetNextVersion() != nil || rc.GetDryRun() || rc.GetConfig()["state_dir"] != f.stateDir {
+		t.Fatalf("upsert context = %v", rc)
 	}
-	if !strings.Contains(env, "<!-- semrel:release-pr ") {
-		t.Fatalf("body lacks marker:\n%s", env)
+	if !strings.Contains(up.GetBody(), "<!-- semrel:release-pr ") {
+		t.Fatalf("body lacks marker:\n%s", up.GetBody())
 	}
 
 	// Second run without changes: nothing is pushed, the request is unchanged.
@@ -211,7 +204,7 @@ func TestReleasePRDryRunDoesNotPush(t *testing.T) {
 	if f.remoteBranch(t) != "" {
 		t.Fatal("dry run pushed the release branch")
 	}
-	if !strings.Contains(f.providerEnv(t, "upsert-pull-request"), "SEMREL_DRY_RUN=true") {
+	if !f.upsertRequest(t).GetCtx().GetDryRun() {
 		t.Fatal("provider not told about dry run")
 	}
 }
@@ -306,8 +299,10 @@ func TestReleasePRClosesStaleRequestWhenNothingToRelease(t *testing.T) {
 	if f.remoteBranch(t) != "" {
 		t.Fatal("release branch was not deleted")
 	}
-	if env := f.providerEnv(t, "close-pull-request"); !strings.Contains(env, "SEMREL_PR_COMMENT=") {
-		t.Fatalf("close without comment:\n%s", env)
+	closeReq := &semrelv1.ClosePullRequestRequest{}
+	f.readRequest(t, "close.json", closeReq)
+	if closeReq.GetComment() == "" || closeReq.GetHeadBranch() != "semrel/release-main" {
+		t.Fatalf("close request = %v", closeReq)
 	}
 	// Nothing open anymore: running again is a no-op.
 	res, _, err = f.run(t, false)
@@ -329,7 +324,7 @@ func TestReleasePRKeepsStaleRequestWhenConfigured(t *testing.T) {
 	if f.remoteBranch(t) == "" {
 		t.Fatal("release branch was deleted despite on_empty: keep")
 	}
-	if _, err := os.Stat(filepath.Join(f.stateDir, "env-close-pull-request")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(f.stateDir, "close.json")); !os.IsNotExist(err) {
 		t.Fatal("provider close was called despite on_empty: keep")
 	}
 }
@@ -337,7 +332,19 @@ func TestReleasePRKeepsStaleRequestWhenConfigured(t *testing.T) {
 func TestReleasePRReportsProvidersWithoutSupport(t *testing.T) {
 	f := newReleasePRFixture(t, oldReleaseProvider, "")
 	_, _, err := f.run(t, false)
-	if err == nil || !strings.Contains(err.Error(), "does not support release-PR mode") || !strings.Contains(err.Error(), "SEMREL_TAG_NAME is required") {
+	if err == nil || !strings.Contains(err.Error(), "does not support release-PR mode") || !strings.Contains(err.Error(), "UpsertPullRequest not implemented") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestReleasePRRejectsNonProviderAndLegacyPlugins(t *testing.T) {
+	f := newReleasePRFixture(t, fakeReleasePRProvider, "")
+	t.Setenv("FIXTURE_CATEGORIES", "publisher")
+	if _, _, err := f.run(t, false); err == nil || !strings.Contains(err.Error(), "serves publisher, not provider") {
+		t.Fatalf("err = %v", err)
+	}
+	writeReleaseConfig(t, f.repo, "schemaVersion: 1\nbranches:\n  - name: main\nrelease_pr:\n  enabled: true\n  provider:\n    path: "+buildHostFixture(t, "legacyplugin")+"\n")
+	if _, _, err := f.run(t, false); err == nil || !strings.Contains(err.Error(), "does not speak the semrel gRPC plugin protocol") {
 		t.Fatalf("err = %v", err)
 	}
 }

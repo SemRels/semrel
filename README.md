@@ -167,6 +167,7 @@ semrel release --github-output
 | `semrel plugin install` | Download, verify, and pin a plugin binary in `.semrel.lock`. |
 | `semrel plugin update` | Check and apply plugin updates from `.semrel.lock` or a single plugin ref. |
 | `semrel plugin restore` | Reinstall SHA-256 pinned plugins from `.semrel.lock` (air-gap friendly). |
+| `semrel plugin call` | Call one plugin over gRPC for a phase and print the result (plugin development and debugging). |
 | `semrel update` | Check for and install the latest `semrel` release. |
 
 Update checks for semrel and locked plugins can be enabled for interactive use

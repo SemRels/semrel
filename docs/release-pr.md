@@ -86,7 +86,7 @@ On each run, `semrel release-pr`:
 
 Condition plugins are skipped while planning. They still run during the
 actual `semrel release`. With `--dry-run` nothing is committed or pushed. The
-provider runs with `SEMREL_DRY_RUN=true` and only reads, and a provider that
+provider is called with `dry_run=true` in its release context and only reads, and a provider that
 is not installed is reported as a warning.
 
 The resulting `action` is one of:
@@ -213,14 +213,12 @@ detached HEAD.
 
 Forge access goes through the provider plugin, following
 [ADR-002](adr/ADR-002-repository-separation.md). The contract is
-`github.com/SemRels/semrel-api/pullrequest`:
-
-- `SEMREL_OPERATION=upsert-pull-request` or `close-pull-request`
-- `SEMREL_PR_*` input variables
-- one `semrel_pull_request={json}` result line on stdout
-
-The gRPC equivalents are `ProviderPlugin.UpsertPullRequest` and
-`ClosePullRequest`.
+the gRPC RPCs `ProviderPlugin.UpsertPullRequest` and
+`ProviderPlugin.ClosePullRequest` ([ADR-001](adr/ADR-001-grpc-plugin-transport.md));
+`github.com/SemRels/semrel-api/pullrequest` converts between the requests and
+its `Request`/`Result` types. The release context has `phase: release-pr`.
+A provider that does not implement the RPCs (`codes.Unimplemented`) is
+reported as not supporting release-PR mode.
 
 | Provider | Release-PR support |
 |----------|--------------------|

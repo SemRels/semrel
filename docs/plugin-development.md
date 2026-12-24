@@ -4,13 +4,22 @@
 
 # Plugin Development Guide
 
-semrel plugins are standalone executables. The core `semrel` binary discovers a plugin binary, starts it as a subprocess, and passes release context through environment variables.
+semrel plugins are standalone executables that speak the semrel **gRPC plugin
+protocol** ([ADR-001](adr/ADR-001-grpc-plugin-transport.md), built on
+[hashicorp/go-plugin](https://github.com/hashicorp/go-plugin)). The core
+`semrel` binary discovers a plugin binary, starts it as a subprocess and calls
+it over gRPC with the full release context.
+
+> **Breaking change:** the former env/stdout/exit-code protocol was removed.
+> Plugins that do not perform the gRPC handshake fail with an upgrade hint.
+> See [Migrating to gRPC plugins](migration/grpc-plugins.md).
 
 ## Start here
 
 - Use [SemRels/plugin-template](https://github.com/SemRels/plugin-template) as the starting point for a new plugin.
 - See the standalone plugin repositories under [SemRels](https://github.com/SemRels) for reference implementations.
-- Plugins can be written in any language that can read environment variables and exit with the correct status code.
+- Go plugins use the SDK in [SemRels/semrel-api](https://github.com/SemRels/semrel-api) (`sdk.Serve`).
+- Plugins can be written in any language with gRPC support; see [Plugins in other languages](#plugins-in-other-languages).
 
 ## Execution model
 
@@ -30,40 +39,89 @@ semrel resolves plugin binaries in this order:
 3. `.semrel/plugins/semrel-plugin-<name> (project-local) or ~/.semrel/plugins/semrel-plugin-<name> (global)`
 4. `semrel-plugin-<name>` in `$PATH`
 
+## Plugin protocol (gRPC)
+
 When a plugin is invoked, semrel:
 
-1. Creates a child process for the plugin binary
-2. Passes release context as environment variables
-3. Adds plugin-specific config from `args:` as `SEMREL_PLUGIN_<KEY>` variables
-4. Treats exit code `0` as success and any non-zero exit code as failure
+1. Starts the plugin binary **once** with its own environment
+   (`os.Environ()`) plus the go-plugin magic cookie
+   (`SEMREL_PLUGIN=semrel-v1`, `PLUGIN_PROTOCOL_VERSIONS=1`) and
+   `SEMREL_DRY_RUN=true` (a guard, see below).
+2. Reads the go-plugin handshake from the first `stdout` line
+   (`1|1|tcp|127.0.0.1:PORT|grpc` or a unix socket) and attaches a gRPC client.
+3. Calls `MetadataPlugin.GetInfo` (name, version, categories,
+   `schema_version`, `supports_dry_run`).
+4. Calls the RPC of the phase (table below) with the full `ReleaseContext`.
+5. Shuts the plugin down.
 
-## Environment variables
+If the first line is not a handshake — the plugin prints something else,
+prints nothing, or exits — semrel fails with:
+
+```text
+plugin "<name>" does not speak the semrel gRPC plugin protocol (ADR-001). Upgrade it to a release built with github.com/SemRels/semrel-api/sdk. First stdout line: "...". See https://github.com/SemRels/semrel/blob/main/docs/migration/grpc-plugins.md
+```
+
+The release context is **not** passed through environment variables any more.
+An old env-protocol plugin started by mistake therefore sees no version or tag,
+but `SEMREL_DRY_RUN=true`, so it cannot cause side effects.
+
+### Phase dispatch
+
+| Phase | Preferred RPC (by `GetInfo` categories) |
+|-------|------------------------------------------|
+| `condition` | `CIConditionPlugin.VerifyConditions` |
+| analyzer (dry-run) | `CommitAnalyzerPlugin.AnalyzeCommits` |
+| `generator` | `ChangelogGeneratorPlugin.GenerateNotes` — the returned notes become the changelog |
+| `pre-tag` | `FilesUpdaterPlugin.UpdateFiles` |
+| `release` | first matching of `PublisherPlugin.Publish`, `ProviderPlugin.CreateRelease`, `HooksPlugin.OnSuccess`, `FilesUpdaterPlugin.UpdateFiles` |
+| release PR (`semrel release-pr`) | `ProviderPlugin.UpsertPullRequest` / `ClosePullRequest` |
+
+If a plugin does not serve the phase's preferred category, semrel still runs
+it in the configured phase: it calls the RPC of the first served category in
+the order `UPDATER`, `GENERATOR`, `PUBLISHER`, `PROVIDER`, `HOOKS`,
+`CONDITION`, `ANALYZER`, with the same `ReleaseContext` (`phase` set). For
+example `generator-changelog-md` configured with `phase: pre-tag` gets
+`GenerateNotes` and writes `CHANGELOG.md`. Only a plugin that serves no
+category at all fails.
+
+- RPC errors and non-empty `error_message` fields fail the plugin.
+- `ExecutionReport.output` (and, outside the `generator` phase, the returned
+  notes) is printed to the user; in the `generator` phase the notes become the
+  changelog.
+- `ExecutionReport.summary_json` feeds the per-plugin `summary` of
+  `semrel release --dry-run --output json`.
+- Plugin `stderr` is shown to the user (and collected as dry-run log lines).
 
 ### Release context
 
-| Variable | Description |
-|----------|-------------|
-| `SEMREL_VERSION` | New version string (e.g. `1.2.3`) |
-| `SEMREL_NEXT_VERSION` | Same as `SEMREL_VERSION` (alias) |
-| `SEMREL_TAG_NAME` | Full tag name including prefix (e.g. `v1.2.3`) |
-| `SEMREL_CURRENT_VERSION` | Previous version before this release |
-| `SEMREL_BUMP` | Bump type: `major`, `minor`, or `patch` |
-| `SEMREL_BRANCH` | Current branch name |
-| `SEMREL_TAG_PREFIX` | Tag prefix configured in `.semrel.yaml` |
-| `SEMREL_CHANGELOG` | Generated release changelog |
-| `SEMREL_DRY_RUN` | `true` or `false` |
-| `SEMREL_COMMITS` | JSON array of raw commit messages since last release (e.g. `["feat: foo","fix: bar"]`) |
-| `SEMREL_COMMIT_HASHES` | JSON array of full commit hashes since the last release, in the same order as `SEMREL_COMMITS` |
-| `SEMREL_CONTRIBUTORS` | JSON array of per-release contributor metadata sorted by commit count descending (e.g. `[{"name":"Jane Doe","email":"jane@example.com","commits":3,"firstContribution":true}]`) |
-| `SEMREL_REPOSITORY_URL` | Repository base URL (e.g. `https://github.com/org/repo`) — used for PR/commit linkification |
-| `SEMREL_PACKAGE_NAME` | Workspace package name (e.g. `plugins/foo`); only set in workspace mode |
-| `SEMREL_PACKAGE_PATH` | Absolute package root directory; only set in workspace mode |
+`ReleaseContext` (package `semantic_release.v1`) carries:
 
-`SEMREL_CONTRIBUTORS` is populated for plugins that run after semrel has analysed the release commit range (for example generator, pre-tag, provider, hook, publisher, and updater plugins). Condition and analyzer plugins should not rely on it.
+| Field | Description |
+|-------|-------------|
+| `version` / `next_version` | New version without prefix (e.g. `1.2.3`) / as semantic version |
+| `tag_name` | Full tag name including prefix (e.g. `v1.2.3`) |
+| `current_version` / `last_version` | Previous version or tag before this release |
+| `tag_prefix` | Tag prefix configured in `.semrel.yaml` |
+| `bump` | `major`, `minor` or `patch` |
+| `branch` | Current branch |
+| `changelog` | Generated release changelog |
+| `dry_run` | `true` during `semrel release --dry-run` |
+| `phase` | `condition`, `analyzer`, `generator`, `pre-tag`, `release` or `release-pr` |
+| `commits` | Commits since the last release (hash, message, author) |
+| `contributors` | Per-release contributor metadata (after commit analysis) |
+| `repo_url` | Repository base URL (from `SEMREL_REPOSITORY_URL`), used for PR/commit links |
+| `package_name`, `package_path` | Workspace package; only set in workspace mode |
+| `config` | The plugin's `args:` (see below) |
 
-### Plugin config from `args:`
+Go plugins with env-style logic read these values through `sdk.Getenv(rc)`,
+which maps them to the familiar keys (`SEMREL_VERSION`, `SEMREL_TAG_NAME`,
+`SEMREL_DRY_RUN`, …) **from the release context only**, never from the
+process environment.
 
-Each key in the plugin's `args:` block becomes `SEMREL_PLUGIN_<KEY>`.
+### Plugin settings (`args:` and `SEMREL_PLUGIN_*`)
+
+Each key in the plugin's `args:` block is passed in `ReleaseContext.config`,
+stringified (lists and maps as JSON):
 
 ```yaml
 plugins:
@@ -73,51 +131,105 @@ plugins:
       registry-url: ghcr.io
 ```
 
-The plugin process receives:
+With `sdk.Getenv`, the plugin reads them as `SEMREL_PLUGIN_IMAGE` and
+`SEMREL_PLUGIN_REGISTRY_URL` (upper case; `-`, `.` and spaces become `_`).
+A setting may also come from the process environment variable
+`SEMREL_PLUGIN_<KEY>` — for example a CI secret `SEMREL_PLUGIN_TOKEN` — and
+`args:` wins. semrel itself no longer exports `args:` as environment
+variables. The former `protocol` arg was removed; configuring it is a
+configuration error.
 
-- `SEMREL_PLUGIN_IMAGE=myorg/myapp`
-- `SEMREL_PLUGIN_REGISTRY_URL=ghcr.io`
+### Writing a plugin in Go
 
-Key normalization rules:
+```go
+import (
+	semrelv1 "github.com/SemRels/semrel-api/api/gen/v1"
+	"github.com/SemRels/semrel-api/sdk"
+)
 
-- Convert to uppercase
-- Replace `-` with `_`
-- Replace `.` with `_`
-- Replace spaces with `_`
+func main() {
+	sdk.Serve(sdk.Plugin{
+		Name:           "publisher-demo",
+		Version:        version,
+		SupportsDryRun: true,
+		Publisher:      publisher{}, // semrelv1.PublisherPluginServer
+	})
+}
 
-## Minimal plugin contract
+type publisher struct{ semrelv1.UnimplementedPublisherPluginServer }
 
-Your plugin binary should:
-
-1. Emit `plugin_schema_version=1` as the first line on `stderr`
-2. Read the required `SEMREL_*` environment variables
-3. Respect `SEMREL_DRY_RUN=true` without side effects
-4. Perform its work
-5. Exit with `0` on success
-6. Exit with a non-zero code on failure
-
-A typical flow is:
-
-```text
-emit plugin_schema_version=1 on stderr -> read env vars -> validate config -> handle dry-run -> perform action -> exit 0
+func (publisher) Publish(_ context.Context, req *semrelv1.PublishRequest) (*semrelv1.PublishResponse, error) {
+	getenv := sdk.Getenv(req.GetCtx())
+	image := getenv("SEMREL_PLUGIN_IMAGE")
+	if image == "" {
+		return nil, errors.New("SEMREL_PLUGIN_IMAGE is required")
+	}
+	cmd := "docker push " + image + ":" + getenv("SEMREL_VERSION")
+	if getenv("SEMREL_DRY_RUN") == "true" {
+		fmt.Fprintln(os.Stderr, "[dry-run] would publish", image)
+		return &semrelv1.PublishResponse{Report: &semrelv1.ExecutionReport{Output: cmd + "\n"}}, nil
+	}
+	// perform the real publish step here
+	return &semrelv1.PublishResponse{Published: []string{image}, Report: &semrelv1.ExecutionReport{Output: "published\n"}}, nil
+}
 ```
 
-## Dry-run contract (`SEMREL_DRY_RUN=true`)
+- `sdk.Serve` serves gRPC when the cookie is set and serves
+  `MetadataPlugin.GetInfo` automatically (categories from the non-nil servers).
+- Run directly (without the cookie), the binary prints a hint and exits `2`;
+  `--version` and `--info` still work.
+- Test binaries with `sdktest.Build`, `sdktest.StartGRPC` and
+  `sdktest.RunWithoutCookie` from `github.com/SemRels/semrel-api/sdk/sdktest`.
 
-During `semrel release --dry-run`, semrel executes all configured plugins (`condition`, `analyzer`, `generator`, `pre-tag`, and `release` phases) with `SEMREL_DRY_RUN=true` and groups each plugin's output under a per-plugin header (or into `dry_run_plugins` when `--output json` is used).
+### Plugins in other languages
 
-### Stream separation and capability declaration
+Any language with gRPC support works. The plugin must:
 
-- **Capability handshake (`stderr`)**: Emit `plugin_schema_version=1` (and optionally `plugin_dry_run=true`) on `stderr`. Plugins that do not emit a schema version handshake trigger a warning during `--dry-run`.
-- **Human-readable log lines (`stderr`)**: Write concise status lines explaining what the plugin would do (for example `[dry-run] updater-npm: would update package.json to 1.2.3`).
-- **Diffs / content blocks / payloads (`stdout`)**: Write the concrete artifact that would be produced or sent — unified diffs for updaters, full changelog/release notes for generators, commands/targets for publishers, release payloads for providers, rendered notifications (with secrets masked) for hooks, and decisions/reasons for conditions and analyzers.
-- **Optional machine-readable summary (`stderr`)**: Emit `plugin_dry_run_summary={"key":"value"}` on `stderr` (for example via `sdk.FormatDryRunSummary`) to populate the plugin's `summary` field in `semrel release --dry-run --output json`.
-- **Fail soft on missing credentials**: Publishing, provider, and hook tokens are often absent in local or pull-request dry-runs. When `SEMREL_DRY_RUN=true` and a credential is missing, log a clear `"would need <VAR>"` message on `stderr`, still print the preview payload/command on `stdout`, and exit `0`.
-- **Zero side effects**: File-writing plugins must compute changes in memory (using `sdk.UnifiedDiff(path, before, after)`) and leave the working tree completely untouched (`git status --porcelain` must remain clean).
+1. Serve gRPC only if `SEMREL_PLUGIN=semrel-v1` is set; otherwise print a
+   hint to `stderr` and exit non-zero.
+2. Listen on `127.0.0.1:<port>` (or a unix socket) and write exactly one
+   handshake line to `stdout`, then flush: `1|1|tcp|127.0.0.1:PORT|grpc`
+   (go-plugin core protocol `1`, semrel app protocol `1`, network, address,
+   `grpc`).
+3. Serve the services of its category from
+   `api/proto/v1/semantic_release.proto` (package `semantic_release.v1`) plus
+   `MetadataPlugin.GetInfo`.
+4. Serve `grpc.health.v1.Health` with service name `plugin` (`SERVING`).
+5. Serve `plugin.GRPCController/Shutdown` and exit after it; otherwise semrel
+   kills the plugin after a short grace period.
+6. Write nothing else to `stdout` after the handshake; logs go to `stderr`.
 
-### Per-category dry-run output on `stdout`
+See the [semrel-api README](https://github.com/SemRels/semrel-api#plugins-in-other-languages)
+and its Python example for details.
 
-| Category | Required `stdout` in dry-run |
+## Dry-run contract
+
+During `semrel release --dry-run`, semrel calls all configured plugins
+(`condition`, `analyzer`, `generator`, `pre-tag` and `release` phases) with
+`ReleaseContext.dry_run=true` and groups each plugin's output under a
+per-plugin header (or into `dry_run_plugins` when `--output json` is used).
+
+- **Capabilities** come from `GetInfo`: `schema_version` and
+  `supports_dry_run`. Plugins with `supports_dry_run=false` get a warning.
+- **Human-readable log lines (`stderr`)**: concise status lines explaining what
+  the plugin would do (for example
+  `[dry-run] updater-npm: would update package.json to 1.2.3`).
+- **Diffs / content blocks / payloads (`ExecutionReport.output`)**: the
+  concrete artifact that would be produced or sent — see the table below.
+- **Optional machine-readable summary (`ExecutionReport.summary_json`)**: a
+  JSON object that populates the plugin's `summary` field in
+  `semrel release --dry-run --output json`.
+- **Fail soft on missing credentials**: when a token is missing in dry-run, log
+  a clear `"would need <VAR>"` message on `stderr`, still return the preview,
+  and succeed.
+- **Zero side effects**: file-writing plugins compute changes in memory (for
+  example with `sdk.UnifiedDiff(path, before, after)` from
+  `github.com/SemRels/semrel/pkg/sdk`) and leave the working tree untouched
+  (`git status --porcelain` must remain clean).
+
+### Per-category dry-run output
+
+| Category | Required `ExecutionReport.output` in dry-run |
 |----------|------------------------------|
 | Changelog generators (`generator-changelog-md`, `-html`) | Full changelog entry or updated file content that would be written |
 | Release notes generators (`generator-release-notes`) | Full rendered release notes |
@@ -127,45 +239,49 @@ During `semrel release --dry-run`, semrel executes all configured plugins (`cond
 | Hooks (`hook-slack`, `-discord`, `-teams`, `-email`, `-matrix`, `-jira`, `-exec`, `-gitplugin`) | Rendered message/payload and destination with secrets masked |
 | Conditions / analyzers (`condition-*`, `analyzer-*`) | Decision (`allow` / `block` or bump level) and reason |
 
-## Example
+## Calling a plugin manually (`semrel plugin call`)
 
-This shell-style pseudocode shows the contract:
+`semrel plugin call` starts a plugin through the same host as a release, calls
+the RPC for a phase and prints the result. It replaces running the binary with
+hand-made `SEMREL_*` environment variables.
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
+semrel plugin call <path|name> [--phase condition|analyzer|generator|pre-tag|release] \
+  [--arg key=value]... [--version X.Y.Z] [--current-version X.Y.Z] \
+  [--tag-prefix v] [--changelog-file FILE] [--commits-from REF] [--dry-run] [--json]
+```
 
-echo "plugin_schema_version=1" >&2
+- `<path|name>` is a binary path, a plugin configured in `.semrel.yaml` (its
+  `args:` and `phase:` are the defaults) or a plugin reference such as
+  `provider-github` or `@semrel/provider-github`.
+- `--phase` defaults to the configured phase, else `release`.
+- `--arg` (repeatable) sets or overrides `args:` entries.
+- `--version` / `--current-version` / `--tag-prefix` / `--changelog-file`
+  fill the release context; `--dry-run` sets `dry_run`.
+- `--commits-from <ref>` fills the release context commits (SHA and message)
+  and contributors from the git range `<ref>..HEAD`, exactly like a release
+  does for the commits since the last tag. Plugins see them through the SDK
+  (e.g. `provider-github` comments on the pull requests of these commits).
+- Without `--json`, `ExecutionReport.output` (or the generated notes) goes to
+  `stdout` and a one-line summary (plugin, RPC, phase) to `stderr`. With
+  `--json` (or `-o json`), the plugin info and the full RPC response are
+  printed as JSON.
+- The command exits non-zero when the plugin fails.
 
-version="${SEMREL_VERSION}"
-tag="${SEMREL_TAG_NAME}"
-dry_run="${SEMREL_DRY_RUN:-false}"
-image="${SEMREL_PLUGIN_IMAGE:-}"
-token="${SEMREL_PLUGIN_TOKEN:-}"
-
-if [ -z "$image" ]; then
-  echo "SEMREL_PLUGIN_IMAGE is required" >&2
-  exit 1
-fi
-
-if [ "$dry_run" = "true" ]; then
-  if [ -z "$token" ]; then
-    echo "[dry-run] would need SEMREL_PLUGIN_TOKEN to authenticate" >&2
-  fi
-  echo "[dry-run] would publish $image:$version" >&2
-  echo "docker push $image:$version"
-  exit 0
-fi
-
-# perform the real publish step here
-
-echo "published $image:$tag"
-exit 0
+```bash
+semrel plugin call ./bin/semrel-plugin-demo --dry-run --version 1.2.0 \
+  --arg image=myorg/myapp
+semrel plugin call generator-changelog-md --phase generator \
+  --version 1.2.0 --current-version v1.1.0 --json
+semrel plugin call @semrel/provider-github --version 1.2.0 \
+  --current-version v1.1.0 --commits-from v1.1.0 --changelog-file notes.md \
+  --arg owner=myorg --arg repo=myrepo --arg comment_on_prs=true
 ```
 
 ## Local development workflow
 
-Build your plugin binary locally and point `path:` at it while iterating:
+Build your plugin binary locally and call it with `semrel plugin call` or
+point `path:` at it while iterating:
 
 ```yaml
 plugins:
@@ -219,9 +335,10 @@ Examples:
 
 | Guideline | Why it matters |
 |-----------|----------------|
-| Respect `SEMREL_DRY_RUN` | Dry-run must not have side effects |
+| Respect `ReleaseContext.dry_run` | Dry-run must not have side effects |
 | Fail fast for missing required config | Misconfiguration should be obvious |
-| Keep logs human-readable | Plugin output is streamed directly to the user |
+| Keep logs human-readable | Plugin `stderr` and report output are shown to the user |
+| Never write to `stdout` | The first `stdout` line is the gRPC handshake |
 | Treat `args:` as plugin-owned config | Keeps the core binary generic |
 | Publish from a standalone repo | Lets plugins version and release independently |
 

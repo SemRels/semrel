@@ -277,7 +277,9 @@ plugins:
       image: myorg/myapp
 ```
 
-`args:` values are exposed to the plugin process as `SEMREL_PLUGIN_<KEY>` environment variables. Keys are uppercased and normalized by replacing `-`, `.`, and spaces with `_`.
+`args:` values are passed to the plugin in its gRPC release context (`ReleaseContext.config`), stringified. Plugins read them as `SEMREL_PLUGIN_<KEY>` settings: keys are uppercased and normalized by replacing `-`, `.`, and spaces with `_`. A setting can also be provided as a `SEMREL_PLUGIN_<KEY>` environment variable of the semrel process (for example a CI secret such as `SEMREL_PLUGIN_TOKEN`); `args:` wins.
+
+Plugins must speak the semrel gRPC plugin protocol ([ADR-001](adr/ADR-001-grpc-plugin-transport.md)). The former `protocol` arg was removed together with the env plugin protocol; configuring it is a validation error. See [Migrating to gRPC plugins](migration/grpc-plugins.md).
 
 #### Common standalone plugins
 
@@ -314,7 +316,7 @@ plugins:
 |-------|------|-------------|
 | `uses` | string | Plugin name that resolves to `semrel-plugin-<uses>` |
 | `path` | string | Optional explicit path to a plugin binary |
-| `args` | map | Plugin-specific arguments, exposed as `SEMREL_PLUGIN_<KEY>` env vars |
+| `args` | map | Plugin-specific arguments, passed in `ReleaseContext.config` and read by plugins as `SEMREL_PLUGIN_<KEY>` settings (`protocol` is no longer allowed) |
 | `phase` | string | When to run: `condition`, `generator`, `pre-tag`, or `release` (default: `release`) |
 
 #### Local development example

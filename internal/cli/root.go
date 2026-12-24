@@ -15,13 +15,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/SemRels/semrel/internal/colors"
+	"github.com/SemRels/semrel/internal/pluginhost"
 	"github.com/SemRels/semrel/internal/registry"
 	"github.com/SemRels/semrel/pkg/analytics"
 	"github.com/SemRels/semrel/pkg/changelog"
@@ -34,7 +34,6 @@ import (
 	"github.com/SemRels/semrel/pkg/lock"
 	"github.com/SemRels/semrel/pkg/plugin"
 	"github.com/SemRels/semrel/pkg/plugininstance"
-	"github.com/SemRels/semrel/pkg/sdk"
 	"github.com/SemRels/semrel/pkg/semver"
 )
 
@@ -570,18 +569,10 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 			}
 		}
 	}
-	rawMessages := make([]string, 0, len(releaseCommits))
-	commitHashes := make([]string, 0, len(releaseCommits))
-	for _, commit := range releaseCommits {
-		rawMessages = append(rawMessages, commit.Message)
-		commitHashes = append(commitHashes, commit.Hash)
-	}
-
-	contributorHistory, err := repo.CommitCountsByAuthorEmail(ctx)
+	rawMessages, commitHashes, contributors, err := releaseCommitData(ctx, repo, releaseCommits)
 	if err != nil {
-		return fmt.Errorf("getting contributor history: %w", err)
+		return err
 	}
-	contributors := buildContributorMetadata(releaseCommits, contributorHistory)
 
 	currentVersion, err := semver.ParseVersion(strings.TrimPrefix(lastTag, tagPrefix))
 	if err != nil {
@@ -1134,25 +1125,7 @@ func makePluginRunnerForPhase(dryRun bool, rel ReleaseSummary, phase string) plu
 			return nil
 		}
 
-		cmd := exec.CommandContext(ctx, binPath)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		env := os.Environ()
-		env = append(env, releaseContextEnv(rel, dryRun)...)
-		// Plugin-specific config from .semrel.yaml args.
-		// Only append non-empty values: an empty args entry must not shadow a
-		// SEMREL_PLUGIN_* variable that is already set in the process environment.
-		// Go's exec deduplicates env vars keeping the last occurrence, so appending
-		// SEMREL_PLUGIN_TOKEN="" would silently erase a real token from os.Environ().
-		for k, v := range spec.Config {
-			val := fmt.Sprintf("%v", v)
-			if val == "" {
-				continue // leave the env-var from os.Environ() intact
-			}
-			env = append(env, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+val)
-		}
-		cmd.Env = env
-		if err := cmd.Run(); err != nil {
+		if _, err := runPlugin(ctx, binPath, spec, phase, rel, dryRun, os.Stdout, os.Stderr); err != nil {
 			return err
 		}
 		if styledOutput && phase != "" {
@@ -1180,21 +1153,18 @@ func runGeneratorPlugin(ctx context.Context, spec plugininstance.PluginSpec, rel
 	}
 
 	var buf strings.Builder
-	cmd := exec.CommandContext(ctx, binPath)
-	cmd.Stdout = &buf // capture stdout — this becomes the new SEMREL_CHANGELOG
-	cmd.Stderr = os.Stderr
-	env := os.Environ()
-	env = append(env, releaseContextEnv(rel, false)...)
-	for k, v := range spec.Config {
-		val := fmt.Sprintf("%v", v)
-		if val != "" {
-			env = append(env, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+val)
-		}
-	}
-	cmd.Env = env
-	if err := cmd.Run(); err != nil {
+	res, err := runPlugin(ctx, binPath, spec, "generator", rel, false, &buf, os.Stderr)
+	if err != nil {
 		return "", err
 	}
+	if res.RPC == "GenerateNotes" {
+		// Generators return the notes; their report output is diagnostic.
+		if out := buf.String(); out != "" {
+			_, _ = io.WriteString(os.Stderr, out)
+		}
+		return strings.TrimSpace(res.Notes), nil
+	}
+	// Other categories (fallback dispatch): the report output is the changelog.
 	return strings.TrimSpace(buf.String()), nil
 }
 
@@ -1224,68 +1194,21 @@ func runDryRunPlugin(ctx context.Context, spec plugininstance.PluginSpec, phase 
 	}
 
 	var stdoutBuf, stderrBuf strings.Builder
-	cmd := exec.CommandContext(ctx, binPath)
-	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = &stderrBuf
-	env := os.Environ()
-	env = append(env, releaseContextEnv(rel, true)...)
-	for k, v := range spec.Config {
-		val := fmt.Sprintf("%v", v)
-		if val == "" {
-			continue
-		}
-		env = append(env, "SEMREL_PLUGIN_"+pluginEnvKey(k)+"="+val)
-	}
-	cmd.Env = env
-	runErr := cmd.Run()
-
-	explicitDryRunFlag := false
+	res, runErr := runPlugin(ctx, binPath, spec, phase, rel, true, &stdoutBuf, &stderrBuf)
 	for _, rawLine := range strings.Split(strings.ReplaceAll(stderrBuf.String(), "\r\n", "\n"), "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
+		if line := strings.TrimSpace(rawLine); line != "" {
+			report.Logs = append(report.Logs, line)
 		}
-		if strings.HasPrefix(line, "plugin_schema_version=") {
-			if v, convErr := strconv.Atoi(strings.TrimPrefix(line, "plugin_schema_version=")); convErr == nil {
-				report.SchemaVersion = v
-				if !explicitDryRunFlag && v >= 1 {
-					report.DryRunSupported = true
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "plugin_dry_run=") {
-			explicitDryRunFlag = true
-			report.DryRunSupported = strings.EqualFold(strings.TrimPrefix(line, "plugin_dry_run="), "true")
-			continue
-		}
-		if strings.HasPrefix(line, sdk.DryRunSummaryPrefix) {
-			rawSummary := strings.TrimPrefix(line, sdk.DryRunSummaryPrefix)
-			var parsed map[string]interface{}
-			if jsonErr := json.Unmarshal([]byte(rawSummary), &parsed); jsonErr == nil {
-				report.Summary = parsed
-			}
-			continue
-		}
-		report.Logs = append(report.Logs, line)
 	}
-
 	report.Output = strings.TrimRight(strings.ReplaceAll(stdoutBuf.String(), "\r\n", "\n"), "\n")
-
-	if strings.HasPrefix(strings.TrimSpace(report.Output), "{") {
-		var stdoutObj map[string]interface{}
-		if jsonErr := json.Unmarshal([]byte(report.Output), &stdoutObj); jsonErr == nil {
-			if v, ok := stdoutObj["plugin_schema_version"].(float64); ok && int(v) >= 1 {
-				if report.SchemaVersion == 0 {
-					report.SchemaVersion = int(v)
-				}
-				if !explicitDryRunFlag {
-					report.DryRunSupported = true
-				}
-			}
-			if report.Summary == nil {
-				report.Summary = stdoutObj
-			}
+	if res != nil && res.Info != nil {
+		// Plugins declare their capabilities via GetInfo and return the
+		// dry-run summary in the execution report.
+		report.SchemaVersion = int(res.Info.GetSchemaVersion())
+		report.DryRunSupported = res.Info.GetSupportsDryRun()
+		report.Summary = pluginhost.ParseSummary(res.Report)
+		if res.RPC == "GenerateNotes" && phase == "generator" {
+			report.Output = strings.TrimRight(strings.ReplaceAll(res.Notes, "\r\n", "\n"), "\n")
 		}
 	}
 
@@ -1294,7 +1217,7 @@ func runDryRunPlugin(ctx context.Context, spec plugininstance.PluginSpec, phase 
 		report.Warning = fmt.Sprintf("plugin %q failed in dry-run: %v", report.Name, runErr)
 	} else if !report.DryRunSupported {
 		report.Status = "warning"
-		report.Warning = fmt.Sprintf("plugin %q does not declare dry-run capability (missing plugin_schema_version handshake)", report.Name)
+		report.Warning = fmt.Sprintf("plugin %q does not declare dry-run capability (GetInfo supports_dry_run=false)", report.Name)
 	}
 
 	return report
@@ -1313,50 +1236,6 @@ func printDryRunPluginReports(reports []DryRunPluginReport) {
 			fmt.Println(report.Output)
 		}
 	}
-}
-
-func releaseContextEnv(rel ReleaseSummary, dryRun bool) []string {
-	// Release context — available to plugin binaries as SEMREL_* env vars.
-	// Variable names match the documented plugin contract in docs/plugin-development.md.
-	dryRunStr := "false"
-	if dryRun {
-		dryRunStr = "true"
-	}
-	// NextVersion is the full tag (prefix included). SEMREL_VERSION and
-	// SEMREL_NEXT_VERSION carry the bare version so plugins can write it to
-	// package.json, Cargo.toml etc. even with a custom (monorepo) tag prefix;
-	// SEMREL_TAG_NAME keeps the prefix.
-	version := strings.TrimPrefix(rel.NextVersion, rel.TagPrefix)
-	env := []string{
-		"SEMREL_CURRENT_VERSION=" + rel.CurrentVersion,
-		"SEMREL_VERSION=" + version,
-		"SEMREL_TAG_NAME=" + rel.NextVersion,
-		"SEMREL_NEXT_VERSION=" + version,
-		"SEMREL_BUMP=" + rel.Bump,
-		"SEMREL_TAG_PREFIX=" + rel.TagPrefix,
-		"SEMREL_CHANGELOG=" + rel.Changelog,
-		"SEMREL_BRANCH=" + rel.Branch,
-		"SEMREL_DRY_RUN=" + dryRunStr,
-	}
-	if rel.packageName != "" {
-		env = append(env, "SEMREL_PACKAGE_NAME="+rel.packageName, "SEMREL_PACKAGE_PATH="+rel.packagePath)
-	}
-	if len(rel.CommitMessages) > 0 {
-		if commitsJSON, err := json.Marshal(rel.CommitMessages); err == nil {
-			env = append(env, "SEMREL_COMMITS="+string(commitsJSON))
-		}
-	}
-	if len(rel.commitHashes) > 0 {
-		if hashesJSON, err := json.Marshal(rel.commitHashes); err == nil {
-			env = append(env, "SEMREL_COMMIT_HASHES="+string(hashesJSON))
-		}
-	}
-	if len(rel.contributors) > 0 {
-		if contributorsJSON, err := json.Marshal(rel.contributors); err == nil {
-			env = append(env, "SEMREL_CONTRIBUTORS="+string(contributorsJSON))
-		}
-	}
-	return env
 }
 
 // autoInstallPlugin downloads a plugin from the registry and installs it into

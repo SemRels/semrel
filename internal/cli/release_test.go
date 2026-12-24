@@ -685,14 +685,13 @@ func TestChangelogCommitMessageNamesPackageOnlyWhenTagDoesNot(t *testing.T) {
 	}
 }
 
-func TestReleaseContextEnvIncludesPackage(t *testing.T) {
-	env := releaseContextEnv(ReleaseSummary{packageName: "plugins/foo", packagePath: "/repo/plugins/foo"}, false)
-	joined := strings.Join(env, "\n")
-	if !strings.Contains(joined, "SEMREL_PACKAGE_NAME=plugins/foo") || !strings.Contains(joined, "SEMREL_PACKAGE_PATH=/repo/plugins/foo") {
-		t.Fatalf("env missing package vars: %v", env)
+func TestReleaseContextIncludesPackage(t *testing.T) {
+	env := releaseContextEnvMap(ReleaseSummary{packageName: "plugins/foo", packagePath: "/repo/plugins/foo"})
+	if env["SEMREL_PACKAGE_NAME"] != "plugins/foo" || env["SEMREL_PACKAGE_PATH"] != "/repo/plugins/foo" {
+		t.Fatalf("context missing package data: %v", env)
 	}
-	if strings.Contains(strings.Join(releaseContextEnv(ReleaseSummary{}, false), "\n"), "SEMREL_PACKAGE_") {
-		t.Fatal("package vars must not be set outside workspace mode")
+	if _, ok := releaseContextEnvMap(ReleaseSummary{})["SEMREL_PACKAGE_NAME"]; ok {
+		t.Fatal("package data must not be set outside workspace mode")
 	}
 }
 
@@ -849,23 +848,10 @@ func TestRunReleaseDryRunExecutesPluginsAndReportsJSON(t *testing.T) {
 	runReleaseGit(t, repoDir, "tag", "v0.1.0")
 	commitReleaseFile(t, repoDir, "feature.txt", "new\n", "feat: add dry-run contract")
 
-	binDir := t.TempDir()
-	condPlugin := filepath.Join(binDir, "semrel-plugin-cond")
-	if err := os.WriteFile(condPlugin, []byte("#!/bin/sh\necho 'plugin_schema_version=1' >&2\necho '[dry-run] cond: decision=allow (branch main)' >&2\necho 'decision: allow' \n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	genPlugin := filepath.Join(binDir, "semrel-plugin-gen")
-	if err := os.WriteFile(genPlugin, []byte("#!/bin/sh\necho 'plugin_schema_version=1' >&2\necho '[dry-run] gen: would generate release notes' >&2\necho '## Custom Release Notes v0.2.0'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	updaterPlugin := filepath.Join(binDir, "semrel-plugin-updater")
-	if err := os.WriteFile(updaterPlugin, []byte("#!/bin/sh\necho 'plugin_schema_version=1' >&2\necho '[dry-run] updater: would update package.json to '\"$SEMREL_VERSION\" >&2\necho 'plugin_dry_run_summary={\"file\":\"package.json\"}' >&2\necho '--- a/package.json'\necho '+++ b/package.json'\necho '-  \"version\": \"0.1.0\"'\necho '+  \"version\": \"0.2.0\"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	relPlugin := filepath.Join(binDir, "semrel-plugin-rel")
-	if err := os.WriteFile(relPlugin, []byte("#!/bin/sh\necho 'plugin_schema_version=1' >&2\necho '[dry-run] rel: would need SEMREL_PLUGIN_TOKEN to publish' >&2\necho 'npm publish --dry-run --tag latest'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// One gRPC fixture serving every category; each phase calls its RPC.
+	fixture := buildHostFixture(t, "sdkplugin")
+	fixtureLog(t)
+	condPlugin, genPlugin, updaterPlugin, relPlugin := fixture, fixture, fixture, fixture
 
 	commitReleaseFile(t, repoDir, ".semrel.yaml", `schemaVersion: 1
 branches:
@@ -899,13 +885,12 @@ plugins:
 	if !strings.Contains(stdout, "── [dry-run] npm-updater (pre-tag) ──") {
 		t.Fatalf("missing pre-tag header in stdout:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "--- a/package.json\n+++ b/package.json") {
-		t.Fatalf("missing diff in stdout:\n%s", stdout)
+	for _, want := range []string{"grpc output from UpdateFiles", "grpc output from Publish", "grpc output from VerifyConditions", "## grpc notes for v0.2.0"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("missing %q in stdout:\n%s", want, stdout)
+		}
 	}
-	if !strings.Contains(stdout, "npm publish --dry-run --tag latest") {
-		t.Fatalf("missing publisher output in stdout:\n%s", stdout)
-	}
-	if !strings.Contains(stderr, "[dry-run] updater: would update package.json to 0.2.0") {
+	if !strings.Contains(stderr, "grpc stderr from UpdateFiles") {
 		t.Fatalf("missing updater log in stderr:\n%s", stderr)
 	}
 
@@ -924,7 +909,7 @@ plugins:
 	if len(summary.DryRunPlugins) != 4 {
 		t.Fatalf("len(summary.DryRunPlugins) = %d, want 4: %+v", len(summary.DryRunPlugins), summary.DryRunPlugins)
 	}
-	if !summary.DryRunPlugins[2].DryRunSupported || summary.DryRunPlugins[2].Summary["file"] != "package.json" {
+	if !summary.DryRunPlugins[2].DryRunSupported || summary.DryRunPlugins[2].Summary["rpc"] != "UpdateFiles" || summary.DryRunPlugins[2].Summary["dry_run"] != true {
 		t.Fatalf("unexpected updater report: %+v", summary.DryRunPlugins[2])
 	}
 }
@@ -952,8 +937,8 @@ func TestRunReleaseDryRunWarnsOnUnsupportedPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runRelease() error = %v", err)
 	}
-	if !strings.Contains(stderr, "does not declare dry-run capability") {
-		t.Fatalf("expected unsupported dry-run warning on stderr, got: %q", stderr)
+	if !strings.Contains(stderr, "does not speak the semrel gRPC plugin protocol") {
+		t.Fatalf("expected an upgrade warning on stderr, got: %q", stderr)
 	}
 }
 
