@@ -71,6 +71,9 @@ semrel plugin call provider-github --dry-run --version 1.2.0 --current-version v
 semrel plugin call ./bin/semrel-plugin-demo --phase pre-tag --arg file=VERSION --json
 ```
 
+`--commits-from <ref>` replaces a hand-made `SEMREL_COMMIT_HASHES`: it fills
+the release commits and contributors from `<ref>..HEAD`.
+
 See [Calling a plugin manually](../plugin-development.md#calling-a-plugin-manually-semrel-plugin-call).
 
 ## For plugin authors

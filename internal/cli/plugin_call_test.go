@@ -104,3 +104,80 @@ func TestPluginCallRejectsLegacyPlugin(t *testing.T) {
 		t.Fatalf("err = %v, want upgrade hint", err)
 	}
 }
+
+func TestPluginCallCommitsFrom(t *testing.T) {
+	bin := buildHostFixture(t, "sdkplugin")
+	t.Setenv("FIXTURE_CATEGORIES", "provider")
+	t.Setenv("FIXTURE_LOG", "")
+	ctxDump := filepath.Join(t.TempDir(), "ctx.json")
+	t.Setenv("FIXTURE_CTX_DUMP", ctxDump)
+
+	dir := initReleaseRepo(t)
+	commitReleaseFile(t, dir, "a.txt", "a", "feat: initial")
+	runReleaseGit(t, dir, "tag", "v1.0.0")
+	commitReleaseFile(t, dir, "b.txt", "b", "fix: second")
+	runReleaseGit(t, dir, "-c", "user.name=Newcomer", "-c", "user.email=new@example.com", "commit", "--allow-empty", "-m", "feat: third")
+	want := strings.Fields(runReleaseGit(t, dir, "rev-list", "v1.0.0..HEAD"))
+	withWorkingDir(t, dir)
+
+	var stdout, stderr bytes.Buffer
+	err := runPluginCall(context.Background(), bin, pluginCallOptions{
+		version:        "1.1.0",
+		currentVersion: "v1.0.0",
+		commitsFrom:    "v1.0.0",
+		dryRun:         true,
+	}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("plugin call: %v\nstderr: %s", err, stderr.String())
+	}
+	dump, err := os.ReadFile(ctxDump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rc struct {
+		Commits []struct {
+			Sha        string `json:"sha"`
+			RawMessage string `json:"rawMessage"`
+		} `json:"commits"`
+		Contributors []struct {
+			Name              string `json:"name"`
+			FirstContribution bool   `json:"firstContribution"`
+		} `json:"contributors"`
+	}
+	if err := json.Unmarshal(dump, &rc); err != nil {
+		t.Fatalf("context dump %s: %v", dump, err)
+	}
+	if len(rc.Commits) != len(want) {
+		t.Fatalf("commits = %+v, want %d commits since v1.0.0", rc.Commits, len(want))
+	}
+	for i, c := range rc.Commits {
+		if c.Sha != want[i] {
+			t.Errorf("commit %d sha = %q, want %q", i, c.Sha, want[i])
+		}
+		if strings.Contains(c.RawMessage, "initial") {
+			t.Errorf("commit %d %q predates --commits-from", i, c.RawMessage)
+		}
+	}
+	firstTime := false
+	for _, c := range rc.Contributors {
+		if c.Name == "Newcomer" && c.FirstContribution {
+			firstTime = true
+		}
+	}
+	if !firstTime {
+		t.Errorf("contributors = %+v, want Newcomer as first-time contributor", rc.Contributors)
+	}
+
+	for _, ref := range []string{"does-not-exist", "--all"} {
+		if err := runPluginCall(context.Background(), bin, pluginCallOptions{commitsFrom: ref}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "--commits-from") {
+			t.Errorf("--commits-from %q: err = %v, want --commits-from error", ref, err)
+		}
+	}
+}
+
+func TestPluginCallSpecScopedRef(t *testing.T) {
+	spec, phase := pluginCallSpec("@semrel/provider-github", nil)
+	if spec.Uses != "@semrel/provider-github" || spec.Path != "" || phase != "" {
+		t.Errorf("spec = %+v, phase = %q, want registry reference", spec, phase)
+	}
+}

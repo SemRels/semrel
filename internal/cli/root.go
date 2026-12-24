@@ -569,18 +569,10 @@ func runRelease(ctx context.Context, dryRun bool, configFile string, forcePatch 
 			}
 		}
 	}
-	rawMessages := make([]string, 0, len(releaseCommits))
-	commitHashes := make([]string, 0, len(releaseCommits))
-	for _, commit := range releaseCommits {
-		rawMessages = append(rawMessages, commit.Message)
-		commitHashes = append(commitHashes, commit.Hash)
-	}
-
-	contributorHistory, err := repo.CommitCountsByAuthorEmail(ctx)
+	rawMessages, commitHashes, contributors, err := releaseCommitData(ctx, repo, releaseCommits)
 	if err != nil {
-		return fmt.Errorf("getting contributor history: %w", err)
+		return err
 	}
-	contributors := buildContributorMetadata(releaseCommits, contributorHistory)
 
 	currentVersion, err := semver.ParseVersion(strings.TrimPrefix(lastTag, tagPrefix))
 	if err != nil {

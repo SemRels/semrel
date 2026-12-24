@@ -29,6 +29,7 @@ type pluginCallOptions struct {
 	currentVersion string
 	tagPrefix      string
 	changelogFile  string
+	commitsFrom    string
 	dryRun         bool
 	json           bool
 	configFile     string
@@ -45,7 +46,11 @@ plugins without running a release.
 
 <path|name> is a plugin binary path, a configured plugin (name, uses or
 instance ID from .semrel.yaml, whose args and phase are used as defaults) or
-a plugin reference such as "provider-github".
+a plugin reference such as "provider-github" or "@semrel/provider-github".
+
+--commits-from <ref> fills the release commits and contributors from the git
+range <ref>..HEAD, exactly like a release does for the commits since the last
+tag.
 
 The RPC is chosen like in a release: the phase's preferred category
 (condition → VerifyConditions, analyzer → AnalyzeCommits, generator →
@@ -53,6 +58,10 @@ GenerateNotes, pre-tag → UpdateFiles, release → Publish/CreateRelease/
 OnSuccess/UpdateFiles), otherwise the first category the plugin serves.`,
 		Example: `  # Dry-run the GitHub provider for the next release
   semrel plugin call provider-github --version 1.2.0 --current-version v1.1.0 --dry-run
+
+  # Publish a release with the commits since the previous tag (PR comments etc.)
+  semrel plugin call @semrel/provider-github --version 1.2.0 --current-version v1.1.0 \
+    --commits-from v1.1.0 --changelog-file notes.md
 
   # Generate notes with a local build and print the full response as JSON
   semrel plugin call ./bin/semrel-plugin-generator-changelog-md --phase generator \
@@ -77,6 +86,7 @@ OnSuccess/UpdateFiles), otherwise the first category the plugin serves.`,
 	cmd.Flags().StringVar(&opts.currentVersion, "current-version", "", "Current (last released) version or tag")
 	cmd.Flags().StringVar(&opts.tagPrefix, "tag-prefix", "", "Tag prefix (default: tagPrefix from the config, else \"v\")")
 	cmd.Flags().StringVar(&opts.changelogFile, "changelog-file", "", "File whose content is passed as the release changelog")
+	cmd.Flags().StringVar(&opts.commitsFrom, "commits-from", "", "Fill the release commits and contributors from the git range <ref>..HEAD (e.g. the previous tag)")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Print plugin info and the full RPC response as JSON")
 	return cmd
 }
@@ -176,6 +186,9 @@ func pluginCallSpec(target string, cfg *config.Config) (plugininstance.PluginSpe
 			}
 		}
 	}
+	if strings.HasPrefix(target, "@") {
+		return plugininstance.PluginSpec{Uses: target}, ""
+	}
 	if strings.ContainsAny(target, `/\`) {
 		return plugininstance.PluginSpec{Path: target}, ""
 	}
@@ -204,10 +217,28 @@ func pluginCallSummary(ctx context.Context, opts pluginCallOptions, cfg *config.
 		}
 		rel.Changelog = string(b)
 	}
-	if repo, err := gitpkg.OpenRepository("."); err == nil {
+	repo, repoErr := gitpkg.OpenRepository(".")
+	if repoErr == nil {
 		if branch, err := repo.CurrentBranch(ctx); err == nil {
 			rel.Branch = branch
 		}
+	}
+	if ref := strings.TrimSpace(opts.commitsFrom); ref != "" {
+		if strings.HasPrefix(ref, "-") {
+			return rel, fmt.Errorf("--commits-from %q: invalid git ref", ref)
+		}
+		if repoErr != nil {
+			return rel, fmt.Errorf("--commits-from: %w", repoErr)
+		}
+		list, err := commitsForRelease(ctx, repo, ref)
+		if err != nil {
+			return rel, fmt.Errorf("--commits-from %q: %w", ref, err)
+		}
+		rel.CommitMessages, rel.commitHashes, rel.contributors, err = releaseCommitData(ctx, repo, list)
+		if err != nil {
+			return rel, fmt.Errorf("--commits-from %q: %w", ref, err)
+		}
+		rel.Commits = len(list)
 	}
 	return rel, nil
 }

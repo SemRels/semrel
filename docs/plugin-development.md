@@ -248,16 +248,20 @@ hand-made `SEMREL_*` environment variables.
 ```bash
 semrel plugin call <path|name> [--phase condition|analyzer|generator|pre-tag|release] \
   [--arg key=value]... [--version X.Y.Z] [--current-version X.Y.Z] \
-  [--tag-prefix v] [--changelog-file FILE] [--dry-run] [--json]
+  [--tag-prefix v] [--changelog-file FILE] [--commits-from REF] [--dry-run] [--json]
 ```
 
 - `<path|name>` is a binary path, a plugin configured in `.semrel.yaml` (its
   `args:` and `phase:` are the defaults) or a plugin reference such as
-  `provider-github`.
+  `provider-github` or `@semrel/provider-github`.
 - `--phase` defaults to the configured phase, else `release`.
 - `--arg` (repeatable) sets or overrides `args:` entries.
 - `--version` / `--current-version` / `--tag-prefix` / `--changelog-file`
   fill the release context; `--dry-run` sets `dry_run`.
+- `--commits-from <ref>` fills the release context commits (SHA and message)
+  and contributors from the git range `<ref>..HEAD`, exactly like a release
+  does for the commits since the last tag. Plugins see them through the SDK
+  (e.g. `provider-github` comments on the pull requests of these commits).
 - Without `--json`, `ExecutionReport.output` (or the generated notes) goes to
   `stdout` and a one-line summary (plugin, RPC, phase) to `stderr`. With
   `--json` (or `-o json`), the plugin info and the full RPC response are
@@ -269,6 +273,9 @@ semrel plugin call ./bin/semrel-plugin-demo --dry-run --version 1.2.0 \
   --arg image=myorg/myapp
 semrel plugin call generator-changelog-md --phase generator \
   --version 1.2.0 --current-version v1.1.0 --json
+semrel plugin call @semrel/provider-github --version 1.2.0 \
+  --current-version v1.1.0 --commits-from v1.1.0 --changelog-file notes.md \
+  --arg owner=myorg --arg repo=myrepo --arg comment_on_prs=true
 ```
 
 ## Local development workflow
