@@ -5,7 +5,7 @@ go 1.26.9
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/SemRels/semrel-api v0.1.6-0.20261220085653-23420f1925fa
+	github.com/SemRels/semrel-api v0.1.6-0.20261222114724-de82ce1e8709
 	github.com/go-sprout/sprout v1.1.2
 	github.com/gofrs/flock v0.13.2
 	github.com/spf13/cobra v1.10.2
