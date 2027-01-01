@@ -16,7 +16,7 @@
 [![Plugin Registry](https://img.shields.io/badge/plugins-55%20official-10b981)](https://registry.semrel.io)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Community%20(Release%20Ping)-5865F2?logo=discord&logoColor=white)](https://discord.gg/w8zTm2r3jg)
 
-[**Documentation (www.semrel.io)**](https://www.semrel.io) · [**Quick Start (5 min)**](https://www.semrel.io/getting-started/quick-start/) · [**vs semantic-release & GoReleaser**](https://www.semrel.io/guide/comparison/) · [**55 Official Plugins**](https://www.semrel.io/plugins/) · [**Plugin Registry**](https://registry.semrel.io) · [**Discord Community**](https://discord.gg/w8zTm2r3jg)
+[**Documentation (www.semrel.io)**](https://www.semrel.io) · [**Quick Start (5 min)**](https://www.semrel.io/getting-started/quick-start/) · [**vs semantic-release & GoReleaser**](https://www.semrel.io/guide/comparison/) · [**55 Official Plugins**](https://www.semrel.io/plugins/) · [**Plugin Registry**](https://registry.semrel.io) · [**GitLab CI/CD Components**](https://gitlab.com/explore/catalog/semrels/components) · [**Discord Community**](https://discord.gg/w8zTm2r3jg)
 
 ---
 
